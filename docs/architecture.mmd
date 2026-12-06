@@ -1,0 +1,32 @@
+flowchart TB
+    subgraph surfaces["External & Embodied Surfaces"]
+        web["Web Fetcher (Lightpanda)"]
+        msg["iMessage Bridge (imsg)"]
+        robot["Reachy Mini Robot"]
+        devices["Whitelisted Devices"]
+    end
+    subgraph host["Host Blackbox Control Plane (Holds All Secrets)"]
+        gateway["agentgateway & Bifrost"] --> gate["DUALVIEW Taint Gate"] --> brokers["Device & Deploy Brokers"]
+    end
+    subgraph sandbox["Zero-Secret Agent Sandbox (MXC / srt / MicroVM)"]
+        scheduler["Stacked Scheduler"] --> trusted["Privileged T-LLM"] --> untrusted["Quarantined U-LLM"]
+    end
+    subgraph localPlane["Local Memory, Voice & Model Plane"]
+        memory["OKF Markdown + SQLite"]
+        voice["Local Voice (Pipecat)"]
+        models["Local Models & Frontier APIs"]
+    end
+    web --> gateway
+    msg --> gateway
+    robot --- host
+    devices --> brokers
+    gateway --> sandbox
+    gate --> sandbox
+    brokers --> sandbox
+    untrusted --> memory
+    untrusted --> localPlane
+    untrusted --> models
+    style surfaces fill:#fff1c7,stroke:#af7616,color:#241900
+    style host fill:#d9eafb,stroke:#175b99,color:#10243a
+    style sandbox fill:#eeeeee,stroke:#666,stroke-dasharray:5 4,color:#222
+    style localPlane fill:#daf1da,stroke:#256225,color:#123712
