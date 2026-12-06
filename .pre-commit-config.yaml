@@ -1,0 +1,24 @@
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+repos:
+  - repo: local
+    hooks:
+      - id: model-commit-message
+        name: Check commit subject format
+        language: system
+        entry: sh scripts/check-commit-message.sh
+        stages: [commit-msg]
+        always_run: true
+      - id: secrets-staged
+        name: Scan staged changes for secrets
+        language: system
+        entry: gitleaks git --staged --redact --verbose --no-banner
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+      - id: secrets-history
+        name: Scan Git history for secrets
+        language: system
+        entry: gitleaks git --redact --verbose --no-banner --log-opts="--all --full-history -m"
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
