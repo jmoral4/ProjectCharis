@@ -11,7 +11,7 @@ import struct
 from .store import StoreError, _check_private
 
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_COMMAND_BYTES = 512 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 IO_TIMEOUT = 3

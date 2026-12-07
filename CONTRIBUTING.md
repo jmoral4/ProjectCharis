@@ -3,8 +3,9 @@
 ## Local Core development
 
 Run from the repository root. The current milestone uses only the Python standard
-library: no runtime packages, model weights, inference server or IP network access
-are required. Use Python 3.11 or newer with SQLite 3.37 or newer (STRICT tables).
+library: no runtime packages, model weights or inference server are required for
+scripted development. Adapter tests use an isolated loopback HTTP fixture. Use
+Python 3.11 or newer with SQLite 3.37 or newer (STRICT tables).
 On the development Mac, `/opt/homebrew/bin/python3` was verified as Python 3.15.2
 with SQLite 3.54.1 on 7 December 2026. The system Python is not the selected runtime.
 The `.venv/` directory is ignored before creation.
@@ -29,6 +30,8 @@ printf '%s\n' 'Compare the three proposals' | .venv/bin/python -m charis --state
 
 Clients connect to an already running Core; they never open SQLite or start a
 replacement service implicitly. No launch-at-login or system service is installed.
+For the native macOS app, model selectors and local adapter setup, see
+[Desktop development](docs/DESKTOP-DEVELOPMENT.md).
 
 `new` reads at most 64 KiB of UTF-8 from stdin, preserves the exact text (including
 trailing newlines), and prints the committed assignment ID. Each new assignment
@@ -64,24 +67,29 @@ printf '%s\n' 'Detached service exercise' | .venv/bin/python -m charis --state-d
 ```
 
 `run` requires `ready`; an accepted answer moves the task to `waiting`. `ask`
-requires `waiting`, reads the next question from stdin and starts a new turn.
+reads the next question from stdin and queues a new turn, including while the
+current turn is running. Queued turns execute in order once the chat is waiting.
 `resume` requires `paused` and uses a new request ID within the same turn's budget.
 After exhausting its calls or deadline, `resume ID --new-turn` authorizes a fresh
 turn from the saved checkpoint. It cannot renew a turn that still has budget.
 `cancel` is terminal, applies only to the selected assignment, and is idempotent.
-`run`, `ask` and `resume` normally wait for their dispatched attempt to finish;
+`run`, `ask` and `resume` normally wait for their queued command and attempt to finish;
 the result includes `observed_request` so it remains identifiable if another
-client has already started a follow-up. `--detach` returns after dispatch is
-committed. Ctrl-C or loss of the viewing client detaches without sending cancel.
+client has already started a follow-up. `--detach` returns after queue admission,
+with `queue_id`, `admission`
+(`pending`, `dispatched` or `failed`), `request_id` and `reason`. Immediate admission
+failures exit nonzero even with `--detach`; pending work can still fail later.
+Ctrl-C or client loss detaches without sending cancel.
 
-The only provider is **scripted**, a deterministic in-process fixture that returns
-a fixed answer explicitly labelled as simulated. `--script answer` is the default;
-`--script fail` raises a synthetic provider error and `--script invalid` returns a
+Two built-in providers, **Scripted A** and **Scripted B**, return deterministic
+answers explicitly labelled as simulated. Execution follows the chat's configured
+provider. Explicit `--script` options are
+rejected for local inference before queue admission. For scripted providers,
+`answer` is the default; `--script fail` raises a synthetic provider error and `--script invalid` returns a
 reply containing an unauthorized executable field. Both failure fixtures pause
-the task without accepting an answer. `--script slow` waits two seconds before
-answering and cooperates with cancellation, for service lifecycle tests. These
-commands return JSON status and exit
-0 when the owner command was handled, including a resulting `paused` state;
+the task without accepting an answer. `--script slow` streams four provisional
+chunks over two seconds and cooperates with cancellation. These commands return
+JSON status and exit 0 when handled, including a resulting `paused` state;
 invalid commands or state/store errors exit nonzero. Inspect `show` for outcomes.
 This tests host enforcement and recovery, not model quality or OS containment.
 
@@ -94,14 +102,15 @@ answer, checkpoint, state and audit together. Late, duplicate and cancelled repl
 cannot continue the task. Audit records contain reason codes, not raw prompts,
 answers or provider diagnostics.
 
-Core runs up to four scripted attempts concurrently, and refuses additional
-admissions without charging a call. A session cannot start a second turn while
-its current one is running. Provider calls run on worker threads; SQLite and all
+Core runs up to four attempts globally, with one active request per configured
+provider. Busy providers queue work without charging a call. A chat can have up to
+16 pending commands, plus one reserved recovery command for a paused chat;
+its turns run serially. Provider calls run on worker threads; SQLite and all
 owner command/state changes remain on the service event loop. A deadline timer
 pauses overdue attempts without waiting for a reply. Cancellation persists the
 terminal state before signalling the scripted worker, and late replies are
-rejected. This is a trusted scripted provider, not containment for arbitrary code
-or a live inference adapter.
+rejected. A configured loopback adapter is available only for bundled synthetic
+demo chats until containment and disclosure permissions are implemented.
 
 The provider receives only the objective, current turn input and last committed
 answer excerpt for that assignment, plus protocol/request IDs. The full transcript
@@ -132,18 +141,24 @@ files, unsafe modes and live listeners are never replaced. Clean shutdown remove
 only the socket instance created by that Core. Use a short state path: the encoded
 socket path must be less than 104 bytes for macOS compatibility.
 
+Local IPC protocol 2 rejects version-1 clients and services before dispatch.
+Restart Core and update CLI/Desktop together when upgrading from protocol 1.
+The provider answer protocol remains version 1.
+
 The versioned local protocol uses length-prefixed UTF-8 JSON: owner command frames
 are limited to 512 KiB (allowing escaped 64 KiB inputs), responses to 8 MiB and
 nesting to 16 levels. Unknown fields, duplicate keys and invalid types are rejected.
 Slow/incomplete messages have a three-second I/O deadline and do not own provider
-jobs. Large `show` snapshots can exceed the response limit; use `events` pages
-instead. These local IPC limits are separate from the provider's 64 KiB envelope.
+jobs. `show` stops reading at 2,000 history rows, 4 MiB of encoded snapshot data,
+or 100,000 SQLite VM steps; use `events` pages for histories exceeding this budget.
+These local IPC limits are separate from the provider's 64 KiB envelope.
 
-Schema 2 adds sessions, turns and requests. Schema-1 stores migrate transactionally,
-preserving IDs, exact objectives, events and audits. Each assignment starts at
+Schema 3 adds queues, placements, stream counters and session modes. Earlier stores
+migrate transactionally, preserving IDs, objectives, checkpoints, events and audits. Each assignment starts at
 `ready`, revision 1. Creation is one SQLite transaction. On opening Core, abandoned
 `running` tasks become `paused` once, their pending requests are invalidated, and
-their revisions advance. No work is dispatched on restart. Reads after recovery
+their revisions advance. Unspent queued commands become interrupted and require
+an explicit `retry-queue QUEUE_ID`. No work is dispatched on restart. Reads after recovery
 add no records. Corrupt, unversioned nonempty or unknown-version stores are rejected
 without replacement. The main SQLite database is capped at 256 MiB; admission
 reserves 1 MiB for recovery plus space for bounded results. Journal files also need
@@ -154,17 +169,20 @@ or Ctrl-C in the **serve terminal** stops Core and pauses unfinished work. Killi
 Core abruptly leaves recovery to the next `serve`; it never silently reissues a
 request. In contrast, Ctrl-C in an ordinary command terminal only detaches that
 client. The foreground service is not supervised: restart it explicitly after
-termination. Desktop and live inference remain later milestones.
+termination. Desktop attaches independently; closing it leaves work running.
 
 If a command exits after committing but before printing its result, inspect the
 store before retrying: owner commands do not yet have retry-deduplication tokens.
-The database contains plaintext. No model or inference server is used in this step.
+The database contains plaintext. No model or existing inference server is used by
+the ordinary tests; real endpoint configuration is explicitly owner-supplied.
 
 CI runs the same offline unittest command on macOS and Linux with Python 3.14.
 Setup actions acquire the interpreter; the test suite installs no packages and
-makes no IP network calls. Service tests launch temporary Core processes using
-private Unix sockets and clean them up. Environments that block Unix socket bind
-must allow local IPC for this test suite; no LAN listener is required.
+makes no external network calls. Service tests launch temporary Core processes using
+private Unix sockets; adapter tests use disposable loopback listeners. All are
+cleaned up. Sandboxed environments must allow local IPC and loopback bind for the
+suite; no LAN listener is required. CI also builds the macOS Desktop and runs its
+native client/Core exercise.
 
 ## Commit messages
 

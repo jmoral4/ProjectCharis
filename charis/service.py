@@ -12,7 +12,8 @@ import threading
 from .core import Core
 from .ipc import (IO_TIMEOUT, MAX_COMMAND_BYTES, MAX_RESPONSE_BYTES, PROTOCOL_VERSION,
                   ProtocolError, check_socket, decode, encode, frame, require_owner, socket_path)
-from .provider import SCRIPT_SCENARIOS, ScriptedProvider
+from .provider import SCRIPT_SCENARIOS, ScriptedProvider, CapabilityUnavailable
+from .providers import ProviderRegistry, SYNTHETIC_FIXTURES
 from .store import Store, StoreError, validate_objective
 
 
@@ -36,18 +37,29 @@ def validate_command(message):
         "resume": ({"task_id"}, {"task_id", "script", "new_turn"}),
         "events": ({"task_id"}, {"task_id", "after", "limit"}),
         "request_status": ({"request_id"}, {"request_id"}),
+        "inventory": (set(), {"refresh"}), "fixtures": (set(), set()),
+        "new_demo": ({"fixture_id"}, {"fixture_id"}),
+        "demo_ask": ({"task_id", "question_index"}, {"task_id", "question_index", "script"}),
+        "configure": ({"task_id", "provider", "model", "device"}, {"task_id", "provider", "model", "device"}),
+        "chat": ({"task_id"}, {"task_id"}),
+        "queue_status": ({"queue_id"}, {"queue_id"}), "retry_queue": ({"queue_id"}, {"queue_id"}),
     }
     if command not in fields or not fields[command][0] <= set(args) <= fields[command][1]:
         raise ProtocolError("Unknown command or invalid command fields.")
-    for key in ("task_id", "after", "limit"):
+    for key in ("task_id", "after", "limit", "queue_id", "question_index"):
         if key in args:
-            low, high = (0, 2**63 - 1) if key == "after" else (1, 20 if key == "limit" else 2**63 - 1)
+            low, high = (0, 2**63 - 1) if key in ("after", "question_index") else (1, 20 if key == "limit" else 2**63 - 1)
             if type(args[key]) is not int or not low <= args[key] <= high:
                 raise ProtocolError("Invalid command integer.")
     if "script" in args and (type(args["script"]) is not str or args["script"] not in SCRIPT_SCENARIOS):
         raise ProtocolError("Unknown scripted scenario.")
     if "new_turn" in args and type(args["new_turn"]) is not bool:
         raise ProtocolError("new_turn must be a boolean.")
+    if "refresh" in args and type(args["refresh"]) is not bool:
+        raise ProtocolError("refresh must be a boolean.")
+    for key in ("provider", "model", "device", "fixture_id"):
+        if key in args and (type(args[key]) is not str or not re.fullmatch(r"[^\x00-\x1f\x7f]{1,256}", args[key])):
+            raise ProtocolError("Invalid placement or fixture identifier.")
     if "request_id" in args and (type(args["request_id"]) is not str or not re.fullmatch(r"[0-9a-f]{32}", args["request_id"])):
         raise ProtocolError("Invalid request ID.")
     for key in ("objective", "question"):
@@ -97,40 +109,62 @@ class CoreService:
         self.failed = False
         self.clients = set()
         self.jobs = {}
+        self.registry = ProviderRegistry(store.path)
+        self.inventory_lock = asyncio.Lock()
 
     def dispatch(self, command, args):
         if self.stopping:
             raise StoreError("Core is stopping; reconnect after restarting it.")
         if command == "ping":
-            return {"service": "charis-core", "pid": os.getpid(), "protocol": PROTOCOL_VERSION}
+            store_id = self.core.db.execute("SELECT value FROM metadata WHERE key='store_id'").fetchone()[0]
+            return {"service": "charis-core", "pid": os.getpid(), "protocol": PROTOCOL_VERSION, "store_id": store_id}
         if command == "shutdown":
             self.stopping = True
             return {"stopping": True}
+        if command == "inventory":
+            return self.registry.inventory()
+        if command == "fixtures":
+            return [{"id": key, **value} for key, value in SYNTHETIC_FIXTURES.items()]
+        if command == "new_demo":
+            fixture = SYNTHETIC_FIXTURES.get(args["fixture_id"])
+            if fixture is None:
+                raise StoreError("Unknown demo fixture.")
+            return self.core.store.new(fixture["objective"], mode="synthetic", fixture_id=args["fixture_id"])
+        if command == "configure":
+            session = self.core.chat(args["task_id"])["session"]
+            self.registry.resolve(args["provider"], args["model"], args["device"], session["mode"])
+            return self.core.configure(args["task_id"], args["provider"], args["model"], args["device"])
+        if command == "retry_queue":
+            row = self.core.queue_status(args["queue_id"])["queue"]
+            if row["state"] not in ("interrupted", "failed"):
+                raise StoreError("Only interrupted or failed queued work can be retried.")
+            return self.enqueue(row["task_id"], row["command"], row["question"], bool(row["new_turn"]), (row["script"] if row["provider"] != "local-openai" else None), retry=True, retry_of=row["id"])
+        if command == "demo_ask":
+            session = self.core.chat(args["task_id"])["session"]
+            fixture = SYNTHETIC_FIXTURES.get(session["fixture_id"])
+            if session["mode"] != "synthetic" or fixture is None or args["question_index"] >= len(fixture["questions"]):
+                raise StoreError("Unknown demo follow-up.")
+            return self.enqueue(args["task_id"], "ask", fixture["questions"][args["question_index"]], False, args.get("script"), retry=True)
         if command in ("run", "ask", "resume"):
-            if len(self.jobs) >= MAX_ACTIVE_REQUESTS:
-                raise StoreError("Core scripted capacity is busy; retry after an active request finishes.")
             task_id = args["task_id"]
-            script = args.get("script", "answer")
-            request_id, payload = self.core.prepare(
-                task_id, command, question=args.get("question"),
-                new_turn=args.get("new_turn", False), script=script,
-            )
-            cancel = threading.Event()
-            job = asyncio.create_task(self.execute(request_id, payload, script, cancel))
-            self.jobs[request_id] = (job, cancel)
-            # Capture the committed admission before the job can finish.
-            return self.core.status(task_id)
+            return self.enqueue(task_id, command, args.get("question"), args.get("new_turn", False), args.get("script"))
         if command == "cancel":
             task = self.core.status(args["task_id"])
             result = self.core.cancel(args["task_id"])
             job = self.jobs.get(task["active_request_id"])
             if job:
                 job[1].set()  # Persistence precedes best-effort compute cancellation.
+                request = self.core.request_status(task["active_request_id"])["request"]
+                self.registry.cancel(request["provider"], request["id"])
             return result
         if command == "new":
             return self.core.new(args["objective"])
         if command == "show":
             return self.core.show(args["task_id"])
+        if command == "chat":
+            return self.core.chat(args["task_id"])
+        if command == "queue_status":
+            return self.core.queue_status(args["queue_id"])
         if command == "status":
             return self.core.status(args.get("task_id"))
         if command == "events":
@@ -138,6 +172,69 @@ class CoreService:
         if command == "request_status":
             return self.core.request_status(args["request_id"])
         raise ProtocolError("Unknown owner command.")
+
+    def enqueue(self, task_id, command, question, new_turn, script, *, retry=False, retry_of=None):
+        session = self.core.chat(task_id)["session"]
+        if session["mode"] == "synthetic" and command == "ask":
+            fixture = SYNTHETIC_FIXTURES.get(session["fixture_id"])
+            if not retry or fixture is None or question not in fixture["questions"]:
+                raise StoreError("Demo chats accept only bundled follow-ups.")
+        entry = self.registry.resolve(session["provider"], session["model"], session["device"], session["mode"])
+        if not entry["ready"]:
+            raise StoreError("Selected provider is unavailable; refresh inventory before retrying.")
+        if script is not None and session["provider"] == "local-openai":
+            raise StoreError("Explicit --script fixtures require a scripted provider; no work was queued.")
+        queue_id = self.core.enqueue(task_id, command, question=question, new_turn=new_turn, script=script or "answer", retry_of=retry_of)
+        self.pump()
+        row = self.core.queue_status(queue_id)["queue"]
+        return {**self.core.status(task_id), "queue_id": queue_id,
+                "admission": row["state"], "request_id": row["request_id"], "reason": row["reason"]}
+
+    def pump(self):
+        if self.stopping or self.failed:
+            return
+        rows = self.core.db.execute("SELECT * FROM queue_items WHERE state='pending' ORDER BY CASE WHEN command IN ('run','resume') THEN 0 ELSE 1 END,id").fetchall()
+        seen = set()
+        for row in rows:
+            task_id = row["task_id"]
+            if task_id in seen:
+                continue
+            seen.add(task_id)
+            task = self.core.store.task(task_id)
+            expected = {"run": "ready", "ask": "waiting", "resume": "paused"}[row["command"]]
+            if task["state"] != expected:
+                continue
+            busy = sum(self.core.request_status(request_id)["request"]["provider"] == row["provider"] for request_id in self.jobs)
+            session = self.core.chat(task_id)["session"]
+            try:
+                entry = self.registry.resolve(row["provider"], row["model"], row["device"], session["mode"])
+                if not entry["ready"]:
+                    self.core.fail_queue(row["id"], "provider_unavailable")
+                    continue
+                if len(self.jobs) >= MAX_ACTIVE_REQUESTS or busy >= entry["capacity"]:
+                    continue
+                request_id, payload = self.core.prepare(task_id, row["command"], question=row["question"],
+                    new_turn=bool(row["new_turn"]), script=row["script"], queue_id=row["id"])
+            except StoreError:
+                self.core.fail_queue(row["id"], "admission_rejected")
+                continue
+            cancel = threading.Event()
+            job = asyncio.create_task(self.execute(request_id, payload, row["script"], cancel))
+            self.jobs[request_id] = (job, cancel)
+
+    async def refresh_inventory(self):
+        async with self.inventory_lock:
+            result = await asyncio.to_thread(self.registry.refresh)
+            self.registry.apply_inventory(result)
+            self.pump()
+
+    async def inventory_loop(self):
+        while True:
+            await self.refresh_inventory()
+            await asyncio.sleep(5)
+
+    async def record_stream(self, request_id, sequence, text):
+        return self.core.stream(request_id, sequence, text)
 
     async def execute(self, request_id, payload, script, cancel):
         try:
@@ -149,16 +246,29 @@ class CoreService:
                 self.core.fail_request(request_id, "deadline_exceeded", "timed_out")
                 return
             try:
+                loop = asyncio.get_running_loop()
+                sequence = 0
+                def on_chunk(text):
+                    nonlocal sequence
+                    sequence += 1
+                    accepted = asyncio.run_coroutine_threadsafe(self.record_stream(request_id, sequence, text), loop).result(timeout=IO_TIMEOUT)
+                    if not accepted:
+                        raise StoreError("Stream is no longer active.")
                 raw = await asyncio.wait_for(
-                    asyncio.to_thread(ScriptedProvider(script).complete, payload, cancel=cancel),
+                    asyncio.to_thread(self.registry.complete, request["provider"], request["model"], script, payload, cancel, on_chunk),
                     timeout=remaining,
                 )
             except TimeoutError:
                 cancel.set()
+                self.registry.cancel(request["provider"], request_id)
                 self.core.fail_request(request_id, "deadline_exceeded", "timed_out")
             except asyncio.CancelledError:
                 cancel.set()
+                self.registry.cancel(request["provider"], request_id)
                 raise
+            except CapabilityUnavailable:
+                self.registry.entries[request["provider"]].update(streaming=False, ready=False, reason="streaming_unsupported")
+                self.core.fail_request(request_id, "streaming_unavailable", "failed")
             except Exception:
                 self.core.fail_request(request_id, "provider_failed", "failed")
             else:
@@ -168,6 +278,7 @@ class CoreService:
             self.stop.set()
         finally:
             self.jobs.pop(request_id, None)
+            self.pump()
 
     async def handle(self, reader, writer):
         current = asyncio.current_task()
@@ -185,6 +296,8 @@ class CoreService:
                 raise ProtocolError("Invalid command size.")
             raw = await asyncio.wait_for(reader.readexactly(size), IO_TIMEOUT)
             command, args = validate_command(decode(raw))
+            if command == "inventory" and args.get("refresh"):
+                await self.refresh_inventory()
             result = self.dispatch(command, args)
             shutdown = command == "shutdown"
             response = {"v": PROTOCOL_VERSION, "ok": True, "result": result}
@@ -224,15 +337,20 @@ class CoreService:
         loop = asyncio.get_running_loop()
         server = None
         signals = []
+        inventory_task = None
         try:
             server = await asyncio.start_unix_server(self.handle, sock=listener, limit=MAX_COMMAND_BYTES + 4)
             for sig in (signal.SIGINT, signal.SIGTERM):
                 loop.add_signal_handler(sig, self.stop.set)
                 signals.append(sig)
             print('{"ready":true,"protocol":1}', flush=True)
+            inventory_task = asyncio.create_task(self.inventory_loop())
             await self.stop.wait()
         finally:
             self.stopping = True
+            if inventory_task:
+                inventory_task.cancel()
+                await asyncio.gather(inventory_task, return_exceptions=True)
             if server:
                 server.close()
                 await server.wait_closed()

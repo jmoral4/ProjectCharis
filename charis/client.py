@@ -23,6 +23,8 @@ def call(state_dir, command, args):
         raise StoreError("Core is not running. Start charis --state-dir DIR serve in another terminal.") from None
     except (TimeoutError, ConnectionError):
         raise StoreError("Core connection interrupted; inspect status before retrying a command.") from None
+    if type(response) is dict and type(response.get("v")) is int and response["v"] != PROTOCOL_VERSION:
+        raise ProtocolError("Incompatible Core protocol; restart Core and update clients before retrying.")
     if (type(response) is not dict or type(response.get("v")) is not int
             or response["v"] != PROTOCOL_VERSION or type(response.get("ok")) is not bool):
         raise ProtocolError("Invalid Core response.")
@@ -44,4 +46,17 @@ def wait_for_request(state_dir, request_id):
             return {**result["task"], "observed_request": {
                 "id": request["id"], "status": request["status"], "outcome": request["outcome"],
             }}
+        time.sleep(0.05)
+
+
+def wait_for_queue(state_dir, queue_id):
+    while True:
+        result = call(state_dir, "queue_status", {"queue_id": queue_id})
+        row = result["queue"]
+        if row["state"] == "dispatched":
+            return wait_for_request(state_dir, row["request_id"])
+        if row["state"] != "pending":
+            if row["state"] == "failed":
+                raise StoreError("Queued work could not be admitted. Inspect chat status before retrying.")
+            return result["task"]
         time.sleep(0.05)

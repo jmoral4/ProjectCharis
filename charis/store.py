@@ -13,12 +13,15 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from .schema import migrate_to_v2
+from .schema import migrate_to_v2, migrate_to_v3
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_OBJECTIVE_BYTES = 64 * 1024
 MAX_DATABASE_BYTES = 256 * 1024 * 1024
+MAX_SNAPSHOT_ROWS = 2000
+MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
+MAX_SNAPSHOT_STEPS = 100_000
 RECOVERY_RESERVE_BYTES = 1024 * 1024
 DATABASE = "charis.sqlite3"
 STATE_FILES = (DATABASE, "core.lock", DATABASE + "-journal", DATABASE + "-wal", DATABASE + "-shm")
@@ -104,7 +107,7 @@ class Store:
             self.connection.row_factory = sqlite3.Row
             self.connection.execute("PRAGMA foreign_keys = ON")
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, SCHEMA_VERSION):
+            if version not in (0, 1, 2, SCHEMA_VERSION):
                 raise StoreError(f"Unsupported schema version {version}; this Charis supports version {SCHEMA_VERSION}.")
             page_size = self.connection.execute("PRAGMA page_size").fetchone()[0]
             pages = self.connection.execute("PRAGMA page_count").fetchone()[0]
@@ -118,10 +121,18 @@ class Store:
             if version in (0, 1):
                 with self._transaction():
                     migrate_to_v2(self.connection)
+            if version in (0, 1, 2):
+                self.connection.execute("PRAGMA foreign_keys = OFF")
+                try:
+                    with self._transaction():
+                        migrate_to_v3(self.connection)
+                finally:
+                    self.connection.execute("PRAGMA foreign_keys = ON")
             # Detect incomplete/foreign stores before accepting commands.
             for table, columns in (
                 ("tasks", "id, session_id, objective, state, revision, active_turn_id, checkpoint_event_id"),
-                ("sessions", "id, owner, history_cursor, provider, model"),
+                ("sessions", "id, owner, history_cursor, provider, model, device, title, mode, fixture_id"),
+                ("queue_items", "id, task_id, command, question, state, request_id, provider, model, device"),
                 ("turns", "id, task_id, number, input, state, remaining_calls, deadline, active_request_id"),
                 ("requests", "id, task_id, turn_id, revision, provider, model, scenario, deadline, status, outcome, context_refs, created_at"),
                 ("events", "id, session_id, task_id, sequence, turn_id, request_id, origin, kind, content, time"),
@@ -196,7 +207,7 @@ class Store:
             for statement in statements:
                 self.connection.execute(statement)
 
-    def new(self, objective, *, _before_commit=None):
+    def new(self, objective, *, _before_commit=None, mode="regular", fixture_id=None):
         """Atomically create a task, event and audit entry; return the host-assigned ID.
 
         _before_commit is an internal test seam, never a CLI/configuration option.
@@ -205,7 +216,8 @@ class Store:
         with self._transaction():
             self.check_capacity()
             session_id = self.connection.execute(
-                "INSERT INTO sessions (owner) VALUES (?)", (str(os.getuid()),),
+                "INSERT INTO sessions (owner, history_cursor, title, mode, fixture_id) VALUES (?, 0, ?, ?, ?)",
+                (str(os.getuid()), objective.strip().splitlines()[0][:80], mode, fixture_id),
             ).lastrowid
             task_id = self.connection.execute(
                 "INSERT INTO tasks (session_id, objective, state, revision) VALUES (?, ?, 'ready', 1)",
@@ -265,16 +277,44 @@ class Store:
         task["session"] = dict(self.connection.execute(
             "SELECT * FROM sessions WHERE id = ?", (task["session_id"],),
         ).fetchone())
-        task["events"] = [dict(row) for row in self.connection.execute(
-            "SELECT * FROM events WHERE task_id = ? ORDER BY sequence", (task_id,),
-        )]
-        task["audit"] = [dict(row) for row in self.connection.execute(
-            "SELECT * FROM audit WHERE task_id = ? ORDER BY id", (task_id,),
-        )]
-        task["turns"] = [dict(row) for row in self.connection.execute(
-            "SELECT * FROM turns WHERE task_id = ? ORDER BY number", (task_id,),
-        )]
-        task["requests"] = [dict(row) for row in self.connection.execute(
-            "SELECT * FROM requests WHERE task_id = ? ORDER BY rowid", (task_id,),
-        )]
+        # Bound both materialization and SQLite work (including scans/sorts).
+        # Leave ample headroom for the IPC envelope and collection punctuation.
+        size = len(json.dumps(task, ensure_ascii=True).encode("utf-8"))
+        count = 0
+        steps = 0
+        message = "Snapshot exceeds its read budget; use paginated events for large histories."
+
+        def progress():
+            nonlocal steps
+            steps += 1000
+            return steps >= MAX_SNAPSHOT_STEPS
+
+        self.connection.set_progress_handler(progress, 1000)
+        try:
+            for table, order in (("events", "sequence"), ("audit", "id"),
+                                 ("turns", "number"), ("requests", "rowid"), ("queue_items", "id")):
+                key = "queue" if table == "queue_items" else table
+                task[key] = []
+                cursor = self.connection.execute(
+                    f"SELECT * FROM {table} WHERE task_id = ? ORDER BY {order} LIMIT ?",
+                    (task_id, MAX_SNAPSHOT_ROWS - count + 1),
+                )
+                try:
+                    for row in cursor:
+                        count += 1
+                        if count > MAX_SNAPSHOT_ROWS:
+                            raise StoreError(message)
+                        item = dict(row)
+                        size += len(json.dumps(item, ensure_ascii=True).encode("utf-8")) + 2
+                        if size > MAX_SNAPSHOT_BYTES:
+                            raise StoreError(message)
+                        task[key].append(item)
+                finally:
+                    cursor.close()
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT:
+                raise StoreError(message) from None
+            raise
+        finally:
+            self.connection.set_progress_handler(None, 0)
         return task

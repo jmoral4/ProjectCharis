@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from charis.ipc import MAX_JSON_DEPTH, ProtocolError, check_socket, decode, encode, peer_uid, require_owner
+from charis.ipc import PROTOCOL_VERSION, MAX_JSON_DEPTH, ProtocolError, check_socket, decode, encode, peer_uid, require_owner
 from charis.service import validate_command
 
 
@@ -23,18 +23,18 @@ class ProtocolTests(unittest.TestCase):
     def test_command_fields_and_types_fail_closed(self):
         bad = [
             {"v": True, "command": "ping", "args": {}},
-            {"v": 2, "command": "ping", "args": {}},
-            {"v": 1, "command": {}, "args": {}},
-            {"v": 1, "command": "run", "args": {"task_id": True}},
-            {"v": 1, "command": "cancel", "args": {"task_id": 1.0}},
-            {"v": 1, "command": "run", "args": {"task_id": 1, "environment": {}}},
-            {"v": 1, "command": "run", "args": {"task_id": 1, "script": "shell"}},
-            {"v": 1, "command": "resume", "args": {"task_id": 1, "new_turn": 1}},
-            {"v": 1, "command": "events", "args": {"task_id": 1, "after": -1}},
-            {"v": 1, "command": "events", "args": {"task_id": 1, "limit": 21}},
-            {"v": 1, "command": "accept_response", "args": {}},
-            {"v": 1, "command": "serve", "args": {}},
-            {"v": 1, "command": "request_status", "args": {"request_id": "x"}},
+            {"v": PROTOCOL_VERSION + 1, "command": "ping", "args": {}},
+            {"v": PROTOCOL_VERSION, "command": {}, "args": {}},
+            {"v": PROTOCOL_VERSION, "command": "run", "args": {"task_id": True}},
+            {"v": PROTOCOL_VERSION, "command": "cancel", "args": {"task_id": 1.0}},
+            {"v": PROTOCOL_VERSION, "command": "run", "args": {"task_id": 1, "environment": {}}},
+            {"v": PROTOCOL_VERSION, "command": "run", "args": {"task_id": 1, "script": "shell"}},
+            {"v": PROTOCOL_VERSION, "command": "resume", "args": {"task_id": 1, "new_turn": 1}},
+            {"v": PROTOCOL_VERSION, "command": "events", "args": {"task_id": 1, "after": -1}},
+            {"v": PROTOCOL_VERSION, "command": "events", "args": {"task_id": 1, "limit": 21}},
+            {"v": PROTOCOL_VERSION, "command": "accept_response", "args": {}},
+            {"v": PROTOCOL_VERSION, "command": "serve", "args": {}},
+            {"v": PROTOCOL_VERSION, "command": "request_status", "args": {"request_id": "x"}},
         ]
         for value in bad:
             with self.subTest(value=value), self.assertRaises(ProtocolError):
@@ -47,7 +47,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(encode(value, len(raw)), raw)
         with self.assertRaises(ProtocolError):
             encode(value, len(raw) - 1)
-        for raw in (b'{"v":1,"v":1}', b"\xff", b"NaN", b"[" * 2000 + b"]" * 2000):
+        for raw in (b'{"v":2,"v":1}', b"\xff", b"NaN", b"[" * 2000 + b"]" * 2000):
             with self.subTest(raw=raw[:20]), self.assertRaises(ProtocolError):
                 decode(raw)
 

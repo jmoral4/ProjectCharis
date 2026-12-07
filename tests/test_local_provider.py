@@ -1,0 +1,227 @@
+import asyncio
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+
+from charis.local_provider import LocalProvider
+from charis.provider import ProviderError, validate_answer
+from charis.providers import ProviderRegistry
+from charis.service import CoreService
+from charis.store import Store, StoreError
+
+
+class FixtureServer:
+    def __init__(self):
+        self.requests = []
+        self.mode = "answer"
+        self.silent_headers = threading.Event()
+        self.release_silent = threading.Event()
+        self.models = ["fixture-small"]
+        fixture = self
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                fixture.requests.append(("GET", self.path, None))
+                data = json.dumps({"data": [{"id": model} for model in fixture.models]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers(); self.wfile.write(data)
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fixture.requests.append(("POST", self.path, body))
+                if fixture.mode == "redirect":
+                    self.send_response(302); self.send_header("Location", "http://127.0.0.1:1/forbidden"); self.end_headers(); return
+                if fixture.mode == "error":
+                    self.send_response(500); self.end_headers(); self.wfile.write(b"PRIVATE_DIAGNOSTIC_MUST_NOT_BE_SAVED"); return
+                self.send_response(200); self.send_header("Content-Type", "application/json" if fixture.mode == "no_stream" else "text/event-stream"); self.end_headers()
+                if fixture.mode == "silent":
+                    self.wfile.flush()
+                    fixture.silent_headers.set()
+                    fixture.release_silent.wait(5)
+                    return
+                chunks = ["Synthetic ", "local answer."]
+                if fixture.mode == "slow": chunks = ["x"] * 100
+                try:
+                    for part in chunks:
+                        delta = {"content": part}
+                        if fixture.mode == "tools": delta["tool_calls"] = [{"function": {"name": "shell"}}]
+                        if fixture.mode == "environment": delta["environment"] = {"PRIVATE": "hostile"}
+                        model = "unexpected-model" if fixture.mode == "wrong_model" else "fixture-small"
+                        payload = {"model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]}
+                        self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\n"); self.wfile.flush()
+                        if fixture.mode == "slow": time.sleep(0.03)
+                    if fixture.mode == "truncated": return
+                    finish = "length" if fixture.mode == "capped" else "stop"
+                    payload = {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}
+                    self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\ndata: [DONE]\n\n"); self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.endpoint = f"http://127.0.0.1:{self.server.server_port}/v1"
+    def close(self):
+        self.release_silent.set()
+        self.server.shutdown(); self.server.server_close(); self.thread.join(timeout=3)
+    def config(self, directory):
+        path = Path(directory) / "providers.json"
+        path.write_text(json.dumps({"endpoint": self.endpoint, "model": "fixture-small", "api_key": "synthetic-credential"}))
+        path.chmod(0o600)
+
+
+class LocalAdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.server = FixtureServer(); self.addCleanup(self.server.close)
+        self.adapter = LocalProvider(self.server.endpoint)
+        self.payload = json.dumps({"v": 1, "request_id": "r1", "objective": "SYNTHETIC_ONLY", "input": "Question", "checkpoint": None}).encode()
+    def test_inventory_stream_final_and_fixed_destinations(self):
+        self.assertEqual(self.adapter.inventory(), {"fixture-small"})
+        chunks = []
+        raw = self.adapter.complete(self.payload, model="fixture-small", cancel=threading.Event(), on_chunk=chunks.append)
+        self.assertEqual(validate_answer(raw, "r1", set())["text"], "Synthetic local answer.")
+        self.assertEqual(chunks, ["Synthetic ", "local answer."])
+        self.assertEqual([r[:2] for r in self.server.requests], [("GET", "/v1/models"), ("POST", "/v1/chat/completions")])
+        body = self.server.requests[-1][2]
+        self.assertEqual(body["tools"], []); self.assertEqual(body["tool_choice"], "none")
+    def test_redirect_tools_unknown_fields_and_incomplete_answers_fail(self):
+        for mode in ("redirect", "tools", "environment", "truncated", "capped", "wrong_model", "error", "no_stream"):
+            with self.subTest(mode=mode):
+                self.server.mode = mode
+                with self.assertRaises(ProviderError):
+                    self.adapter.complete(self.payload, model="fixture-small", cancel=threading.Event(), on_chunk=lambda _: None)
+        self.assertEqual(len(self.server.requests), 8)
+    def test_only_explicit_loopback_urls_and_safe_credentials(self):
+        for endpoint in ("http://localhost:8000/v1", "http://192.0.2.1:8000/v1", "http://127.0.0.1:8000/v1?next=x", "http://user@127.0.0.1:8000/v1", "file:///tmp/v1"):
+            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError): LocalProvider(endpoint)
+        with self.assertRaises(ValueError): LocalProvider(self.server.endpoint, "value\r\nInjected: value")
+    def test_cancel_closes_only_the_selected_connection(self):
+        self.server.mode = "slow"
+        seen = threading.Event(); done = threading.Event(); cancel = threading.Event()
+        def run():
+            try: self.adapter.complete(self.payload, model="fixture-small", cancel=cancel, on_chunk=lambda _: seen.set())
+            except Exception: pass
+            finally: done.set()
+        worker = threading.Thread(target=run); worker.start()
+        try:
+            self.assertTrue(seen.wait(2)); cancel.set(); self.adapter.cancel("r1")
+            self.assertTrue(done.wait(2)); self.assertEqual(self.adapter.inventory(), {"fixture-small"})
+        finally:
+            cancel.set(); self.adapter.cancel("r1"); worker.join(timeout=3)
+
+
+class LocalAdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_silent_close_delimited_stream_cancel_releases_provider_slot(self):
+        server = FixtureServer()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                server.config(directory)
+                with Store(directory) as store:
+                    service = CoreService(store)
+                    await service.refresh_inventory()
+                    chats = [service.dispatch("new_demo", {"fixture_id": "storage"}) for _ in range(2)]
+                    for task_id in chats:
+                        service.dispatch("configure", {"task_id": task_id, "provider": "local-openai",
+                                                       "model": "fixture-small", "device": "local"})
+                    server.mode = "silent"
+                    first = service.dispatch("run", {"task_id": chats[0]})
+                    try:
+                        self.assertTrue(await asyncio.to_thread(server.silent_headers.wait, 2))
+                        # Wait for http.client to transfer ownership to the response.
+                        for _ in range(100):
+                            with service.registry.local.lock:
+                                connection = service.registry.local.connections.get(first["request_id"])
+                                detached = connection is not None and connection.sock is None
+                            if detached:
+                                break
+                            await asyncio.sleep(0.01)
+                        self.assertTrue(detached)
+                        second = service.dispatch("run", {"task_id": chats[1]})
+                        self.assertEqual(second["admission"], "pending")
+                        server.mode = "answer"
+                        service.dispatch("cancel", {"task_id": chats[0]})
+                        async def drain():
+                            while service.jobs:
+                                await asyncio.gather(*(job for job, _ in list(service.jobs.values())))
+                        await asyncio.wait_for(drain(), 2)
+                        self.assertEqual(service.core.status(chats[1])["state"], "waiting")
+                        self.assertFalse(server.release_silent.is_set())
+                    finally:
+                        server.release_silent.set()
+                        for task_id in chats:
+                            service.dispatch("cancel", {"task_id": task_id})
+                        await asyncio.gather(*(job for job, _ in list(service.jobs.values())))
+        finally:
+            await asyncio.to_thread(server.close)
+
+    async def test_private_input_denied_bundled_demo_allowed_and_config_stays_host_only(self):
+        server = FixtureServer()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                server.config(directory)
+                with Store(directory) as store:
+                    service = CoreService(store)
+                    await service.refresh_inventory()
+                    regular = service.core.new("PRIVATE_CHAT_MARKER")
+                    placement = {"provider": "local-openai", "model": "fixture-small", "device": "local"}
+                    with self.assertRaises(StoreError): service.dispatch("configure", {"task_id": regular, **placement})
+                    demo = service.dispatch("new_demo", {"fixture_id": "storage"})
+                    service.dispatch("configure", {"task_id": demo, **placement})
+                    for script in ("answer", "slow", "fail"):
+                        with self.assertRaisesRegex(StoreError, "scripted provider"):
+                            service.dispatch("run", {"task_id": demo, "script": script})
+                    self.assertEqual(service.core.show(demo)["queue"], [])
+                    self.assertFalse(any(method == "POST" for method, _, _ in server.requests))
+                    with self.assertRaises(StoreError): service.dispatch("ask", {"task_id": demo, "question": "PRIVATE_PASTED_TEXT"})
+                    service.dispatch("run", {"task_id": demo})
+                    await asyncio.gather(*(job for job, _ in list(service.jobs.values())))
+                    self.assertEqual(service.core.status(demo)["state"], "waiting")
+                    task = service.core.show(demo)
+                    self.assertEqual(task["requests"][0]["provider"], "local-openai")
+                    self.assertNotIn("PRIVATE_CHAT_MARKER", json.dumps(server.requests))
+                    inventory = json.dumps(service.dispatch("inventory", {}))
+                    self.assertNotIn(server.endpoint, inventory); self.assertNotIn("synthetic-credential", inventory)
+                    self.assertNotIn("synthetic-credential", json.dumps(task))
+                    self.assertIsNone(service.registry.entries["local-openai"]["loaded"])
+                    server.models = []
+                    await service.refresh_inventory()
+                    with self.assertRaises(StoreError): service.dispatch("demo_ask", {"task_id": demo, "question_index": 0})
+        finally: await asyncio.to_thread(server.close)
+
+    async def test_failed_endpoint_diagnostics_are_not_stored(self):
+        server = FixtureServer()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                server.config(directory)
+                with Store(directory) as store:
+                    service = CoreService(store); await service.refresh_inventory()
+                    demo = service.dispatch("new_demo", {"fixture_id": "review"})
+                    service.dispatch("configure", {"task_id": demo, "provider": "local-openai", "model": "fixture-small", "device": "local"})
+                    server.mode = "error"; service.dispatch("run", {"task_id": demo})
+                    await asyncio.gather(*(job for job, _ in list(service.jobs.values())))
+                    saved = service.core.show(demo)
+                    self.assertEqual(saved["state"], "paused")
+                    self.assertNotIn("PRIVATE_DIAGNOSTIC", json.dumps(saved))
+        finally: await asyncio.to_thread(server.close)
+
+    async def test_unavailable_streaming_is_reported_in_inventory(self):
+        server = FixtureServer()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                server.config(directory)
+                with Store(directory) as store:
+                    service = CoreService(store); await service.refresh_inventory()
+                    demo = service.dispatch("new_demo", {"fixture_id": "storage"})
+                    service.dispatch("configure", {"task_id": demo, "provider": "local-openai", "model": "fixture-small", "device": "local"})
+                    server.mode = "no_stream"; service.dispatch("run", {"task_id": demo})
+                    await asyncio.gather(*(job for job, _ in list(service.jobs.values())))
+                    await service.refresh_inventory()
+                    entry = next(row for row in service.registry.inventory() if row["provider"] == "local-openai")
+                    self.assertFalse(entry["streaming"]); self.assertFalse(entry["ready"])
+                    self.assertEqual(entry["reason"], "streaming_unsupported")
+                    self.assertEqual(service.core.show(demo)["requests"][0]["outcome"], "streaming_unavailable")
+        finally: await asyncio.to_thread(server.close)

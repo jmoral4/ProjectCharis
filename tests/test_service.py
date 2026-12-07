@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 
-from charis.ipc import MAX_COMMAND_BYTES, MAX_RESPONSE_BYTES, encode, frame, receive, socket_path
+from charis.ipc import PROTOCOL_VERSION, MAX_COMMAND_BYTES, MAX_RESPONSE_BYTES, encode, frame, receive, socket_path
 
 from tests.service_helpers import CoreProcess, ROOT, cli
 
@@ -116,12 +116,38 @@ class ServiceTests(unittest.TestCase):
 
     def test_disconnect_before_acknowledgement_does_not_own_execution(self):
         self.ok("new", text="Unattached fixture")
-        raw = encode({"v": 1, "command": "run", "args": {"task_id": 1, "script": "slow"}}, MAX_COMMAND_BYTES)
+        raw = encode({"v": PROTOCOL_VERSION, "command": "run", "args": {"task_id": 1, "script": "slow"}}, MAX_COMMAND_BYTES)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as viewer:
             viewer.connect(str(socket_path(self.state)))
             viewer.sendall(frame(raw))
         self.wait_state(1, "waiting")
         self.assertEqual(len(self.ok("show", "1")["requests"]), 1)
+
+    def test_legacy_dispatch_is_rejected_before_any_work_is_queued(self):
+        self.ok("new", text="Protocol compatibility")
+        before = self.ok("show", "1")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as viewer:
+            viewer.settimeout(3)
+            viewer.connect(str(socket_path(self.state)))
+            viewer.sendall(frame(encode({"v": 1, "command": "run", "args": {"task_id": 1}}, MAX_COMMAND_BYTES)))
+            response = receive(viewer, MAX_RESPONSE_BYTES)
+        self.assertFalse(response["ok"])
+        self.assertIn("protocol version", response["error"])
+        self.assertEqual(self.ok("show", "1"), before)
+
+    def test_immediate_admission_failure_is_nonzero_even_when_detached(self):
+        self.ok("new", text="x" * 40000)
+        for flags in ((), ("--detach",)):
+            result = cli(self.state, "run", "1", *flags)
+            self.assertNotEqual(result.returncode, 0)
+            admission = json.loads(result.stdout)
+            self.assertEqual(admission["admission"], "failed")
+            self.assertEqual(admission["reason"], "admission_rejected")
+            self.assertIsNone(admission["request_id"])
+            self.assertIn(str(admission["queue_id"]), result.stderr)
+        saved = self.ok("show", "1")
+        self.assertEqual(saved["requests"], [])
+        self.assertEqual(saved["turns"], [])
 
     def test_event_cursor_reconnect_has_no_duplicates_or_other_session(self):
         self.ok("new", text="First session")
@@ -151,9 +177,9 @@ class ServiceTests(unittest.TestCase):
         self.ok("new", text="Protocol fixture")
         before = self.ok("show", "1")
         invalid = [
-            frame(b'{"v":1,"v":1,"command":"cancel","args":{"task_id":1}}'),
-            frame(b'{"v":1,"command":"cancel","args":{"task_id":true}}'),
-            frame(b'{"v":1,"command":"run","args":{"task_id":1,"executable":"x"}}'),
+            frame(b'{"v":2,"v":1,"command":"cancel","args":{"task_id":1}}'),
+            frame(b'{"v":2,"command":"cancel","args":{"task_id":true}}'),
+            frame(b'{"v":2,"command":"run","args":{"task_id":1,"executable":"x"}}'),
             frame(b"\xff"), struct.pack("!I", MAX_COMMAND_BYTES + 1), struct.pack("!I", 0),
         ]
         for raw in invalid:

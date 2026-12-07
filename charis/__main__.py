@@ -7,7 +7,7 @@ import sqlite3
 import sys
 
 from .store import MAX_OBJECTIVE_BYTES, StoreError, validate_objective
-from .client import call, wait_for_request
+from .client import call, wait_for_queue
 from .provider import SCRIPT_SCENARIOS
 
 
@@ -30,6 +30,23 @@ def main(argv=None):
     commands.add_parser("serve", help="run the persistent Core in the foreground")
     commands.add_parser("ping", help="check the running Core")
     commands.add_parser("shutdown", help="stop Core, pausing unfinished work")
+    inventory = commands.add_parser("inventory", help="list approved models and current capabilities")
+    inventory.add_argument("--refresh", action="store_true")
+    commands.add_parser("fixtures", help="list bundled synthetic demo conversations")
+    demo = commands.add_parser("new-demo", help="create a bundled demo chat for local inference")
+    demo.add_argument("fixture_id", choices=("storage", "review"))
+    configure = commands.add_parser("configure", help="pin this chat to an approved model on this Mac")
+    configure.add_argument("task_id", type=_task_id)
+    configure.add_argument("--provider", required=True)
+    configure.add_argument("--model", required=True)
+    configure.add_argument("--device", choices=("local",), default="local")
+    demo_ask = commands.add_parser("demo-ask", help="queue a bundled demo follow-up")
+    demo_ask.add_argument("task_id", type=_task_id)
+    demo_ask.add_argument("question_index", type=int, choices=(0, 1))
+    demo_ask.add_argument("--detach", action="store_true")
+    retry = commands.add_parser("retry-queue", help="explicitly retry interrupted queued work")
+    retry.add_argument("queue_id", type=_task_id)
+    retry.add_argument("--detach", action="store_true")
     commands.add_parser("new", help="read an objective from UTF-8 stdin; print its ID")
     show = commands.add_parser("show", help="print a saved assignment as JSON")
     show.add_argument("task_id", type=_task_id)
@@ -41,14 +58,14 @@ def main(argv=None):
     events.add_argument("task_id", type=_task_id)
     events.add_argument("--after", type=int, default=0)
     events.add_argument("--limit", type=int, default=20)
-    for name, help_text in (("run", "run a ready assignment with the offline scripted provider"),
+    for name, help_text in (("run", "run a ready assignment on its configured provider"),
                             ("ask", "read a follow-up from UTF-8 stdin and start a new turn"),
                             ("resume", "explicitly retry a paused turn with a fresh request ID")):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("task_id", type=_task_id)
-        command.add_argument("--detach", action="store_true", help="return after dispatch is committed")
-        command.add_argument("--script", choices=SCRIPT_SCENARIOS, default="answer",
-                             help="offline fixture (default: answer; no model is called)")
+        command.add_argument("--detach", action="store_true", help="return after queue admission; report immediate failure")
+        command.add_argument("--script", choices=SCRIPT_SCENARIOS, default=None,
+                             help="offline fixture for scripted providers only; otherwise use the configured provider")
         if name == "resume":
             command.add_argument("--new-turn", action="store_true", help="renew an exhausted turn's budget")
     args = parser.parse_args(argv)
@@ -73,15 +90,28 @@ def main(argv=None):
             command_args["objective"] = objective
         if args.command == "ask":
             command_args["question"] = objective
-        if args.command in ("run", "ask", "resume"):
+        if args.command in ("run", "ask", "resume") and args.script is not None:
             command_args["script"] = args.script
         if args.command == "resume":
             command_args["new_turn"] = args.new_turn
         if args.command == "events":
             command_args.update(after=args.after, limit=args.limit)
-        result = call(args.state_dir, args.command, command_args)
-        if args.command in ("run", "ask", "resume") and not args.detach:
-            result = wait_for_request(args.state_dir, result["active_request_id"])
+        if args.command == "inventory":
+            command_args["refresh"] = args.refresh
+        if args.command == "new-demo":
+            command_args["fixture_id"] = args.fixture_id
+        if args.command == "configure":
+            command_args.update(provider=args.provider, model=args.model, device=args.device)
+        if args.command == "demo-ask":
+            command_args["question_index"] = args.question_index
+        if args.command == "retry-queue":
+            command_args["queue_id"] = args.queue_id
+        result = call(args.state_dir, args.command.replace("-", "_"), command_args)
+        if isinstance(result, dict) and result.get("admission") == "failed":
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+            raise StoreError(f"Queue {result['queue_id']} failed: {result['reason']}; no request was dispatched.")
+        if args.command in ("run", "ask", "resume", "demo-ask", "retry-queue") and not args.detach:
+            result = wait_for_queue(args.state_dir, result["queue_id"])
         # ASCII JSON escapes terminal controls and preserves exact input.
         print(json.dumps(result, ensure_ascii=True, indent=2))
         return 0

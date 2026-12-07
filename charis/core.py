@@ -40,13 +40,83 @@ class Core:
         rows = self.db.execute(
             """SELECT t.id, t.session_id, t.state, t.revision, t.active_turn_id,
                       t.checkpoint_event_id, u.remaining_calls, u.deadline,
-                      u.active_request_id, s.history_cursor, s.provider, s.model
+                      u.active_request_id, s.history_cursor, s.provider, s.model, s.device, s.title, s.mode,
+                      (SELECT count(*) FROM queue_items q WHERE q.task_id=t.id AND q.state='pending') AS queued_count
                FROM tasks t JOIN sessions s ON s.id = t.session_id
                LEFT JOIN turns u ON u.id = t.active_turn_id
                WHERE (? IS NULL OR t.id = ?) ORDER BY t.id""", (task_id, task_id),
         ).fetchall()
         result = [dict(row) for row in rows]
+        for row in result:
+            row["lifecycle_state"] = row["state"]
+            if row["queued_count"] and row["state"] in ("ready", "waiting"):
+                row["state"] = "queued"
         return result[0] if task_id is not None else result
+
+    def chat(self, task_id):
+        task = self.store.task(task_id)
+        session = dict(self.db.execute("SELECT * FROM sessions WHERE id=?", (task["session_id"],)).fetchone())
+        queue = [dict(row) for row in self.db.execute(
+            "SELECT * FROM queue_items WHERE task_id=? AND state IN ('pending','interrupted','failed') ORDER BY id DESC LIMIT 32", (task_id,))]
+        return {"task": task, "session": session, "queue": queue}
+
+    def configure(self, task_id, provider, model, device):
+        with self.store._transaction():
+            task = self.store.task(task_id)
+            if task["state"] in ("running", "cancelled") or self.db.execute(
+                    "SELECT 1 FROM queue_items WHERE task_id=? AND state='pending'", (task_id,)).fetchone():
+                raise StoreError("Change placement only when this chat has no active or queued work.")
+            self.db.execute("UPDATE sessions SET provider=?, model=?, device=? WHERE id=?",
+                            (provider, model, device, task["session_id"]))
+            self.store.event(task_id, "configured", {"provider": provider, "model": model, "device": device}, origin="owner")
+        return self.status(task_id)
+
+    def enqueue(self, task_id, command, *, question=None, new_turn=False, script="answer", retry_of=None):
+        if command == "ask":
+            validate_objective(question)
+        with self.store._transaction():
+            self.store.check_capacity()
+            chat = self.chat(task_id)
+            task, session = chat["task"], chat["session"]
+            pending = self.db.execute("SELECT * FROM queue_items WHERE task_id=? AND state='pending' ORDER BY id", (task_id,)).fetchall()
+            # One recovery command may accompany a full follow-up queue.
+            if len(pending) >= 16 and command != "resume":
+                raise StoreError("This chat's queue is full.")
+            allowed = ((command == "run" and task["state"] == "ready" and not any(q["command"] in ("run", "resume") for q in pending))
+                       or (command == "resume" and task["state"] == "paused" and not any(q["command"] == "resume" for q in pending))
+                       or (command == "ask" and (task["state"] in ("running", "waiting")
+                           or task["state"] == "ready" and any(q["command"] == "run" for q in pending))))
+            if not allowed:
+                raise StoreError("This command is not valid for the chat's current state.")
+            if command == "resume":
+                turn = self.db.execute("SELECT * FROM turns WHERE id=?", (task["active_turn_id"],)).fetchone()
+                exhausted = turn["remaining_calls"] == 0 or self.clock() >= turn["deadline"]
+                if exhausted != bool(new_turn):
+                    raise StoreError("Use --new-turn only when the paused turn's budget or deadline is exhausted.")
+            queue_id = self.db.execute("""INSERT INTO queue_items
+                (task_id,command,question,new_turn,script,provider,model,device,state,created_at)
+                VALUES (?,?,?,?,?,?,?,?,'pending',?)""",
+                (task_id, command, question, int(new_turn), script, session["provider"], session["model"], session["device"], self.clock())).lastrowid
+            self.store.event(task_id, "queued", {"queue_id": queue_id, "command": command}, origin="owner")
+            if retry_of is not None:
+                changed = self.db.execute("UPDATE queue_items SET state='cancelled', reason='retried' WHERE id=? AND task_id=? AND state IN ('interrupted','failed')",
+                                          (retry_of, task_id)).rowcount
+                if changed != 1:
+                    raise StoreError("This queue entry has already been retried.")
+        return queue_id
+
+    def queue_status(self, queue_id):
+        row = self.db.execute("SELECT * FROM queue_items WHERE id=?", (queue_id,)).fetchone()
+        if row is None:
+            raise StoreError("Queue entry not found.")
+        return {"queue": dict(row), "task": self.status(row["task_id"])}
+
+    def fail_queue(self, queue_id, reason):
+        with self.store._transaction():
+            row = self.queue_status(queue_id)["queue"]
+            if row["state"] == "pending":
+                self.db.execute("UPDATE queue_items SET state='failed', reason=? WHERE id=?", (reason, queue_id))
+                self.store.event(row["task_id"], "queue_failed", {"queue_id": queue_id, "reason": reason}, outcome="denied", reason=reason)
 
     def request_status(self, request_id):
         request = self._request(request_id)
@@ -62,13 +132,13 @@ class Core:
         return {"session_id": task["session_id"], "events": events,
                 "cursor": events[-1]["sequence"] if events else after, "has_more": len(rows) > limit}
 
-    def prepare(self, task_id, command, *, question=None, new_turn=False, script="answer"):
+    def prepare(self, task_id, command, *, question=None, new_turn=False, script="answer", queue_id=None):
         """Commit dispatch before the service schedules any provider work."""
         if command not in ("run", "ask", "resume"):
             raise StoreError("Unknown execution command.")
         if command == "ask":
             validate_objective(question)
-        return self._prepare(task_id, command, question=question, new_turn=new_turn, script=script)
+        return self._prepare(task_id, command, question=question, new_turn=new_turn, script=script, queue_id=queue_id)
 
     def fail_request(self, request_id, reason, status):
         self._fail(request_id, reason, status)
@@ -76,6 +146,10 @@ class Core:
     def recover(self):
         """The exclusive owner pauses abandoned work once, without dispatching."""
         with self.store._transaction():
+            pending = self.db.execute("SELECT id,task_id FROM queue_items WHERE state='pending'").fetchall()
+            for row in pending:
+                self.db.execute("UPDATE queue_items SET state='interrupted', reason='core_restarted' WHERE id=?", (row["id"],))
+                self.store.event(row["task_id"], "queue_interrupted", {"queue_id": row["id"]}, reason="core_restarted")
             for row in self.db.execute("SELECT * FROM tasks WHERE state = 'running'").fetchall():
                 task = dict(row)
                 self.db.execute(
@@ -115,13 +189,14 @@ class Core:
                 "text": raw[:MAX_EXCERPT_BYTES].decode("utf-8", errors="ignore"),
                 "truncated": len(raw) > MAX_EXCERPT_BYTES}
 
-    def _prepare(self, task_id, command, *, question=None, new_turn=False, script="answer"):
+    def _prepare(self, task_id, command, *, question=None, new_turn=False, script="answer", queue_id=None):
         if script not in SCRIPT_SCENARIOS:
             raise StoreError("Unknown scripted scenario.")
         now = self.clock()
         with self.store._transaction():
             self.store.check_capacity()
             task = self.store.task(task_id)
+            session = self.db.execute("SELECT * FROM sessions WHERE id=?", (task["session_id"],)).fetchone()
             required = {"run": "ready", "ask": "waiting", "resume": "paused"}[command]
             if task["state"] != required:
                 raise StoreError(f"{command} requires an assignment in state {required}.")
@@ -146,7 +221,7 @@ class Core:
                     (task_id, number, question, TURN_CALLS, now + TURN_SECONDS),
                 ).lastrowid
                 turn = dict(self.db.execute("SELECT * FROM turns WHERE id = ?", (turn_id,)).fetchone())
-                self.store.event(task_id, "turn_started", {"input": question}, origin="owner",
+                self.store.event(task_id, "turn_started", {"input": question, "queue_id": queue_id}, origin="owner",
                                  turn_id=turn_id, operation=command)
             else:
                 self.store.event(task_id, "resumed", {}, origin="owner", turn_id=turn["id"], operation="resume")
@@ -164,8 +239,8 @@ class Core:
                 """INSERT INTO requests
                    (id, task_id, turn_id, revision, provider, model, scenario, deadline,
                     status, context_refs, created_at)
-                   VALUES (?, ?, ?, ?, 'scripted', 'scripted-v1', ?, ?, 'in_flight', ?, ?)""",
-                (request_id, task_id, turn["id"], revision, script,
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_flight', ?, ?)""",
+                (request_id, task_id, turn["id"], revision, session["provider"], session["model"], script,
                  min(turn["deadline"], now + CALL_SECONDS), json.dumps(refs), now),
             )
             self.db.execute(
@@ -176,7 +251,12 @@ class Core:
                 "UPDATE tasks SET state = 'running', revision = ?, active_turn_id = ? WHERE id = ?",
                 (revision, turn["id"], task_id),
             )
-            self.store.event(task_id, "dispatched", {"provider": "scripted", "model": "scripted-v1", "scenario": script},
+            if queue_id is not None:
+                changed = self.db.execute("UPDATE queue_items SET state='dispatched', request_id=? WHERE id=? AND task_id=? AND state='pending'",
+                                          (request_id, queue_id, task_id)).rowcount
+                if changed != 1:
+                    raise StoreError("Queue entry is no longer active.")
+            self.store.event(task_id, "dispatched", {"provider": session["provider"], "model": session["model"], "device": session["device"], "scenario": script},
                              turn_id=turn["id"], request_id=request_id, reason="dispatch_committed")
             self.fault("before_dispatch_commit")
         self.fault("after_dispatch_commit")
@@ -262,10 +342,29 @@ class Core:
             self.fault("after_result_commit")
         return accepted
 
+    def stream(self, request_id, sequence, text):
+        if type(sequence) is not int or not isinstance(text, str):
+            raise StoreError("Invalid stream chunk.")
+        size = len(text.encode("utf-8"))
+        with self.store._transaction():
+            request = self._request(request_id)
+            if not self._is_active(request):
+                return False
+            if self.clock() >= request["deadline"]:
+                self._pause(request, "deadline_exceeded", "timed_out")
+                return False
+            if sequence != request["stream_sequence"] + 1 or sequence > 4096 or request["stream_bytes"] + size > 65536:
+                raise StoreError("Stream limit or sequence violation.")
+            self.db.execute("UPDATE requests SET stream_sequence=?, stream_bytes=stream_bytes+? WHERE id=?", (sequence, size, request_id))
+            self.store.event(request["task_id"], "stream", {"text": text, "sequence": sequence, "provisional": True},
+                             origin="provider", turn_id=request["turn_id"], request_id=request_id, reason="provisional_chunk")
+        return True
+
     def cancel(self, task_id):
         with self.store._transaction():
             task = self.store.task(task_id)
             if task["state"] != "cancelled":
+                self.db.execute("UPDATE queue_items SET state='cancelled', reason='cancelled' WHERE task_id=? AND state='pending'", (task_id,))
                 self.db.execute(
                     "UPDATE requests SET status = 'invalidated', outcome = 'cancelled' WHERE task_id = ? AND status = 'in_flight'",
                     (task_id,),

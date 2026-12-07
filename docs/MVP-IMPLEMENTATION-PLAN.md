@@ -14,6 +14,14 @@ Build this from the repository root in a single reviewable change. All commands 
 
 **Implementation status — 7 December 2026:** The first change is committed as `495394c`, and sessions/scripted execution as `152af82`. Milestone 1 step 3 now adds a persistent Core with a private owner-checked Unix socket, CLI clients, concurrent inspection, task-scoped cancellation, detached execution and cursor-based event reads. Offline tests cover second-Core exclusion, client interruption, graceful shutdown, killed-Core recovery without redispatch, deadlines and late results. See [development instructions](../CONTRIBUTING.md#local-core-development). Core is started explicitly with `serve`; Desktop and live inference remain later work. No live model or containment verification is claimed by the scripted tests.
 
+**Milestone 2 status:** Core service is committed as `97a9894`. The next change adds
+native SwiftUI Desktop, schema-3 durable queues and placements, provisional stream
+events, two scripted providers and a configured loopback Chat Completions adapter.
+Offline Python and native-client exercises cover independent chats, transcript
+reconstruction, cancellation and marker isolation. Local inference remains restricted
+to bundled demo sessions; real-engine and containment checks are unverified. See
+[Desktop development](DESKTOP-DEVELOPMENT.md) for build, use and test instructions.
+
 1. Follow [CONTRIBUTING.md](../CONTRIBUTING.md) for hooks and commit subjects. Use a local virtual environment with no runtime packages. On this Mac, prefer `/opt/homebrew/bin/python3`. It reported Python 3.15.2 and SQLite 3.54.1 and created an in-memory FTS5 table on 6 December. The default system Python was 3.9.6. Record the chosen interpreter in the development instructions.
 2. Create `charis/__init__.py`, `charis/__main__.py`, `charis/store.py`, `tests/__init__.py` and `tests/test_restart.py`. Use `argparse`, `sqlite3`, `unittest` and a temporary state directory. Put the environment outside the checkout or ignore it before creating it.
 3. Write the test first. Invoke the CLI in two separate processes against the same temporary directory. Create an assignment through standard input, capture its ID, then read it back. Assert the exact objective, state `ready`, revision 1, one creation event and one corresponding audit record. A second read must leave all counts unchanged.

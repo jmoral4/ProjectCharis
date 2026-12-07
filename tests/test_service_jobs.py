@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from charis.provider import ScriptedProvider
-from charis.ipc import frame
+from charis.ipc import PROTOCOL_VERSION, frame
 from charis.service import CoreService, MAX_ACTIVE_REQUESTS
 from charis.store import Store, StoreError
 
@@ -36,7 +36,7 @@ class ServiceJobTests(unittest.IsolatedAsyncioTestCase):
             service = CoreService(store)
             writer = SlowWriter()
             reader = asyncio.StreamReader()
-            reader.feed_data(frame(json.dumps({"v": 1, "command": "ping", "args": {}}).encode()))
+            reader.feed_data(frame(json.dumps({"v": PROTOCOL_VERSION, "command": "ping", "args": {}}).encode()))
             with patch("charis.service.require_owner"), patch("charis.service.IO_TIMEOUT", 0.01):
                 handler = asyncio.create_task(service.handle(reader, writer))
                 self.assertTrue(await asyncio.to_thread(writer.written.wait, 1))
@@ -63,7 +63,7 @@ class ServiceJobTests(unittest.IsolatedAsyncioTestCase):
         release = threading.Event()
         entered = threading.Event()
         original = ScriptedProvider.complete
-        def ignore_cancel(provider, payload, *, cancel=None):
+        def ignore_cancel(provider, payload, *, cancel=None, on_chunk=None):
             entered.set()
             release.wait(2)
             return original(provider, payload)
@@ -85,21 +85,21 @@ class ServiceJobTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(task["requests"][0]["status"], "invalidated")
             self.assertTrue(any(a["reason_code"] == "stale_result" for a in task["audit"]))
 
-    async def test_capacity_refusal_does_not_charge_or_start_extra_turn(self):
+    async def test_capacity_queue_does_not_charge_or_start_extra_turn(self):
         with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
             service = CoreService(store)
             for number in range(MAX_ACTIVE_REQUESTS):
                 task_id = service.core.new(f"Capacity fixture {number}")
                 service.dispatch("run", {"task_id": task_id, "script": "slow"})
             extra = service.core.new("Must remain ready")
-            before = service.core.show(extra)
             try:
-                with self.assertRaises(StoreError):
-                    service.dispatch("run", {"task_id": extra})
-                self.assertEqual(service.core.show(extra), before)
+                result = service.dispatch("run", {"task_id": extra})
+                self.assertEqual(result["state"], "queued")
+                self.assertEqual(service.core.show(extra)["requests"], [])
+                self.assertEqual(service.core.show(extra)["turns"], [])
             finally:
                 jobs = list(service.jobs.values())
-                for task_id in range(1, MAX_ACTIVE_REQUESTS + 1):
+                for task_id in range(1, MAX_ACTIVE_REQUESTS + 2):
                     service.dispatch("cancel", {"task_id": task_id})
                 await asyncio.wait_for(asyncio.gather(*(job for job, _ in jobs)), 3)
 

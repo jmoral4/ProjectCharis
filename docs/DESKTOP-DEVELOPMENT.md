@@ -1,0 +1,168 @@
+# Desktop and concurrent chats
+
+Milestone 2 adds a native SwiftUI macOS client, durable per-chat queues, provisional
+streaming events and one loopback Chat Completions adapter. The Core remains the
+only SQLite owner. Desktop uses the same owner-checked Unix socket as the CLI and
+never owns inference jobs. No third-party Python or Swift packages are required.
+
+## Build and open Desktop
+
+Use macOS 14 or newer and Swift 6 or newer. The development build was checked with
+Command Line Tools Swift 6.4.2 on 7 December 2026. Use Python 3.11 or newer for Core;
+see [contributor setup](../CONTRIBUTING.md#local-core-development).
+
+```sh
+sh scripts/build-desktop.sh
+.venv/bin/python -m charis serve
+```
+
+In another terminal:
+
+```sh
+open desktop/dist/Charis.app
+```
+
+For a disposable state directory, pass the same `--state-dir` to Core and the app:
+
+```sh
+open desktop/dist/Charis.app --args --state-dir /absolute/path/to/private/state
+```
+
+The connection button at the bottom of the sidebar changes the state folder. That
+explicit preference is saved locally; transcripts and drafts are not copied into
+a Desktop cache. A normal reconnect continues each in-memory event cursor. A fresh
+app launch reconstructs transcripts from committed events, then continues from its
+last displayed sequence. A Core store identity change clears the in-memory cache.
+
+The build script creates an ignored, locally ad-hoc-signed `desktop/dist/Charis.app`.
+It does not install login items, publish or notarize the app. It uses SwiftPM's
+`native` engine because the installed Command Line Tools' default `swiftbuild`
+engine did not reliably discover test macros or sign partially rebuilt products.
+The native checks are standalone executables, so full Xcode and XCTest are not
+required. Swift currently warns that this build engine is deprecated; retest the
+default engine when upgrading the toolchain.
+
+## Chat behavior
+
+- **New chat** starts a free-form conversation using Scripted A or Scripted B.
+  These are explicitly simulated providers, each with capacity one.
+- Select the main model and device independently for each chat. This milestone
+  offers only **This Mac**; remote devices arrive with Relay. Placement changes are
+  refused while the chat has active or queued work. Each dispatched request records
+  its actual provider, model and device separately from later settings.
+- **Send** during an active turn queues the next question. Each chat runs turns in
+  order. Chats on different providers can stream together; chats sharing a busy
+  provider show **Queued**. There are at most 16 pending commands per chat and four
+  active attempts globally. Waiting for capacity spends no inference call.
+- **Retry** resumes a paused turn. **Start new turn** appears when its call budget or
+  deadline is exhausted. **Cancel** terminates only the selected chat and cancels its
+  pending questions. A cancelled chat cannot be resumed.
+- Stream chunks carry attempt IDs and increasing sequence numbers. Desktop renders
+  them as provisional plain text, replaces them with the committed answer and drops
+  provisional text when work is paused or cancelled. Model text never becomes HTML,
+  Markdown links, a shell command or a configuration change.
+- Closing or quitting Desktop detaches it. Core continues both chats. Restarting
+  Core pauses in-flight attempts and marks unspent queued commands **interrupted**;
+  neither is silently reissued. **Retry queued work** explicitly readmits an
+  interrupted command. The original input stays in the durable queue record.
+
+Schema 3 migrates both earlier store versions transactionally. Existing task,
+event, audit, turn, request and checkpoint IDs are preserved. Model/provider fields
+are no longer fixed to the scripted provider; queues, session modes, store identity
+and bounded stream counters are added. Migration failures roll back without
+replacing the store.
+
+## Configuring a local endpoint
+
+The adapter implements `GET /v1/models` and streamed `POST /v1/chat/completions`
+against an **already running, owner-selected** endpoint. It does not download
+weights, start a server, load a model, use a proxy or follow redirects. Configure
+one model in `providers.json` inside the private state directory, with mode 0600:
+
+```json
+{
+  "endpoint": "http://127.0.0.1:8000/v1",
+  "model": "owner-selected-small-model"
+}
+```
+
+An optional `api_key` stays in that private file. Do not place real credentials in
+the repository. Only explicit loopback IP addresses, an explicit port and `/v1`
+are accepted; DNS names, URL credentials, query strings and remote addresses are
+rejected. Restart Core after editing configuration. Endpoint addresses and
+credentials are never included in Desktop inventory or provider prompts.
+
+Core refreshes inventory every five seconds and treats it as stale after thirty.
+The configured model must appear in inventory before admission. This does not prove
+it is loaded: loaded state and context capacity are reported as **unknown**. Confirm
+the model is already loaded and that the server will not evict another active model
+before using it. On this shared development Mac, check memory and existing inference
+work first; use a small model and do not interrupt Sentinel's Qwen4 tests.
+
+The adapter requests streaming with tools disabled and caps output at 2,048 requested
+tokens. Actual text and answer envelopes remain byte-bounded. It rejects tool calls,
+unexpected model variants, truncated streams, output-cap finishes and unsupported
+streaming responses. If streaming is unsupported, inventory marks that capability
+unavailable until Core is restarted after the endpoint is fixed. Unknown endpoint
+capabilities are not inferred from inventory alone.
+
+Cancellation closes only that request's connection. Core rejects late results and
+does not stop the shared inference server. Whether the engine stops computing is
+**unverified**; the UI reports connection-only cancellation. Live engine-specific
+validation and OS containment remain unverified in this change.
+
+### Synthetic-only local inference
+
+Unverified endpoints cannot receive regular chat objectives, pasted questions or
+private history. Use the sidebar's demo menu to create a bundled synthetic chat,
+select the local model, and press **Run**. Demo chats offer only bundled follow-ups.
+Their mode is immutable through owner commands; an existing free-form chat cannot
+be converted to a demo or pinned to local inference. No private-use override is
+provided by this milestone. Confinement and disclosure-grant support must land
+before private workloads are enabled.
+
+The same controls are available in the CLI:
+
+```sh
+.venv/bin/python -m charis inventory --refresh
+.venv/bin/python -m charis new-demo storage
+.venv/bin/python -m charis configure 1 --provider local-openai --model owner-selected-small-model
+.venv/bin/python -m charis run 1 --detach
+.venv/bin/python -m charis demo-ask 1 0 --detach
+.venv/bin/python -m charis events 1 --after 0
+```
+
+Replace `1` with the ID returned by `new-demo`. Use the same `--state-dir` on every
+command when testing outside the default store. `retry-queue QUEUE_ID` explicitly
+retries an interrupted queue item. Execution commands return `queue_id`,
+`admission` (`pending`, `dispatched` or `failed`), `request_id` and `reason`;
+immediate failures are surfaced even when detached.
+CLI and Desktop use IPC protocol 2; restart older Core services before connecting.
+For accepted work, the CLI waits on that item and its eventual attempt unless `--detach` is supplied.
+
+## Verification
+
+```sh
+.venv/bin/python -W error::ResourceWarning -m unittest discover -s tests -v
+swift build --build-system native --package-path desktop --jobs 2
+.venv/bin/python scripts/test-desktop.py
+```
+
+Python tests cover queue ordering, independent provider streams, cancellation,
+budget charges, crash recovery, schema migration and marker isolation. Adapter tests
+use a disposable loopback HTTP fixture, including redirect/tool rejection, streaming,
+inventory loss and cancellation. They do not contact any existing inference server.
+
+The native checks cover transcript cursors, duplicate and cross-chat events,
+provisional-answer replacement, inert text and draft isolation. The native/Core
+exercise starts two chats, reconstructs an active transcript in a fresh native
+model, cancels one chat and observes the other finish. A separate `CharisPreview`
+executable renders the real SwiftUI view using labelled synthetic fixture content
+for layout inspection. It briefly opens only its own preview window.
+
+CI runs Python tests on macOS and Linux, and builds/tests the native client on macOS.
+Local verification does not establish live model quality, inference-server isolation
+or compatibility with every OpenAI-compatible engine. The adapter follows the
+[Chat Completions streaming contract](https://developers.openai.com/api/reference/resources/chat)
+and [model inventory contract](https://developers.openai.com/api/reference/resources/models/methods/list);
+additional engines need their own contract tests.

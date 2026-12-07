@@ -5,6 +5,11 @@
 __pycache__/
 *.py[cod]
 
+# Native Desktop build products
+desktop/.build/
+desktop/.swiftpm/
+desktop/dist/
+
 # Local credentials and operator configuration
 .env
 .env.*

@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import uuid
 
 
 def migrate_to_v2(connection):
@@ -115,3 +116,54 @@ def migrate_to_v2(connection):
         connection.execute(statement)
     if connection.execute("PRAGMA foreign_key_check").fetchone():
         raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
+
+
+def migrate_to_v3(connection):
+    """Rebuild two constrained tables using SQLite's FK-off migration protocol.
+
+    The caller owns the transaction and restores FK enforcement in finally.
+    Existing child references keep their original table names throughout.
+    """
+    connection.execute("""CREATE TABLE sessions_v3 (
+        id INTEGER PRIMARY KEY, owner TEXT NOT NULL, history_cursor INTEGER NOT NULL CHECK(history_cursor >= 0),
+        provider TEXT NOT NULL DEFAULT 'scripted', model TEXT NOT NULL DEFAULT 'scripted-v1',
+        device TEXT NOT NULL DEFAULT 'local' CHECK(device = 'local'), title TEXT NOT NULL DEFAULT '',
+        mode TEXT NOT NULL DEFAULT 'regular' CHECK(mode IN ('regular','synthetic')),
+        fixture_id TEXT
+    ) STRICT""")
+    connection.execute("""INSERT INTO sessions_v3 (id,owner,history_cursor,provider,model,title)
+        SELECT s.id,s.owner,s.history_cursor,s.provider,s.model,
+            coalesce((SELECT substr(objective,1,80) FROM tasks WHERE session_id=s.id ORDER BY id LIMIT 1),'Chat')
+        FROM sessions s""")
+    connection.execute("""CREATE TABLE requests_v3 (
+        id TEXT PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id), turn_id INTEGER NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision > 0), provider TEXT NOT NULL, model TEXT NOT NULL,
+        scenario TEXT NOT NULL, deadline REAL NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('in_flight','accepted','invalidated','failed','rejected','timed_out')),
+        outcome TEXT, context_refs TEXT NOT NULL, created_at REAL NOT NULL,
+        device TEXT NOT NULL DEFAULT 'local' CHECK(device='local'),
+        stream_sequence INTEGER NOT NULL DEFAULT 0 CHECK(stream_sequence >= 0),
+        stream_bytes INTEGER NOT NULL DEFAULT 0 CHECK(stream_bytes BETWEEN 0 AND 65536),
+        UNIQUE(task_id,id), UNIQUE(task_id,turn_id,id),
+        FOREIGN KEY(task_id,turn_id) REFERENCES turns(task_id,id)
+    ) STRICT""")
+    connection.execute("""INSERT INTO requests_v3
+        (id,task_id,turn_id,revision,provider,model,scenario,deadline,status,outcome,context_refs,created_at)
+        SELECT id,task_id,turn_id,revision,provider,model,scenario,deadline,status,outcome,context_refs,created_at FROM requests""")
+    for statement in ("DROP TABLE sessions", "ALTER TABLE sessions_v3 RENAME TO sessions",
+                      "DROP TABLE requests", "ALTER TABLE requests_v3 RENAME TO requests"):
+        connection.execute(statement)
+    connection.execute("""CREATE TABLE queue_items (
+        id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id),
+        command TEXT NOT NULL CHECK(command IN ('run','ask','resume')),
+        question TEXT, new_turn INTEGER NOT NULL CHECK(new_turn IN (0,1)), script TEXT NOT NULL,
+        provider TEXT NOT NULL, model TEXT NOT NULL, device TEXT NOT NULL CHECK(device='local'),
+        state TEXT NOT NULL CHECK(state IN ('pending','dispatched','cancelled','interrupted','failed')),
+        request_id TEXT REFERENCES requests(id), reason TEXT, created_at REAL NOT NULL
+    ) STRICT""")
+    connection.execute("CREATE INDEX pending_chat_queue ON queue_items(task_id,state,id)")
+    connection.execute("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT")
+    connection.execute("INSERT INTO metadata VALUES ('store_id', ?)", (uuid.uuid4().hex,))
+    if connection.execute("PRAGMA foreign_key_check").fetchone():
+        raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
+    connection.execute("PRAGMA user_version = 3")

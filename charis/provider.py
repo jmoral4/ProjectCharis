@@ -15,6 +15,10 @@ class ProviderError(Exception):
     """A scripted failure. Diagnostics must never enter audit records."""
 
 
+class CapabilityUnavailable(ProviderError):
+    """A configured endpoint cannot provide a required adapter capability."""
+
+
 class InvalidReply(Exception):
     """Untrusted reply failed the worker contract."""
 
@@ -72,10 +76,15 @@ class ScriptedProvider:
             raise ValueError("Unknown scripted scenario.")
         self.scenario = scenario
 
-    def complete(self, payload, *, cancel=None):
+    def complete(self, payload, *, cancel=None, on_chunk=None):
         request = json.loads(payload)
-        if self.scenario == "slow" and (cancel or threading.Event()).wait(SCRIPT_DELAY_SECONDS):
-            raise ProviderError("Synthetic provider cancelled")
+        if self.scenario == "slow":
+            chunks = ("Scripted provider ", "completed this turn. ", "No model inference ", "was performed.")
+            for chunk in chunks:
+                if (cancel or threading.Event()).wait(SCRIPT_DELAY_SECONDS / len(chunks)):
+                    raise ProviderError("Synthetic provider cancelled")
+                if on_chunk is not None:
+                    on_chunk(chunk)
         if self.scenario == "fail":
             raise ProviderError("Synthetic provider failure")
         reply = {"v": 1, "request_id": request["request_id"], "op": "answer",

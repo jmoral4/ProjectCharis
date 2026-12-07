@@ -23,3 +23,20 @@ jobs:
         env:
           PYTHONWARNINGS: error::ResourceWarning
         run: python -m unittest discover -s tests -v
+
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Build native client and checks
+        run: swift build --build-system native --package-path desktop --jobs 2
+      - name: Exercise native client against temporary Core
+        run: python scripts/test-desktop.py
+      - name: Package local app
+        run: sh scripts/build-desktop.sh
