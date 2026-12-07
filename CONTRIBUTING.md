@@ -135,7 +135,10 @@ the store is locked. A process exit releases the lock automatically.
 Owner commands use `core.sock` inside the private state directory, with mode 0600.
 Both Core and client check the peer's kernel-reported UID (`getpeereid` on macOS,
 `SO_PEERCRED` on Linux). Unsupported peer authentication fails closed. There is no
-TCP listener. After taking the lock, startup removes a stale socket only when it
+TCP listener by default. An explicitly enabled Relay TLS listener supports only
+pairing and worker messages; it never exposes owner commands. See
+[Relay setup and remote checks](docs/RELAY-DEVELOPMENT.md). After taking the lock,
+startup removes a stale socket only when it
 is a safe owner-owned socket that refuses connections; linked paths, ordinary
 files, unsafe modes and live listeners are never replaced. Clean shutdown removes
 only the socket instance created by that Core. Use a short state path: the encoded
@@ -153,7 +156,8 @@ jobs. `show` stops reading at 2,000 history rows, 4 MiB of encoded snapshot data
 or 100,000 SQLite VM steps; use `events` pages for histories exceeding this budget.
 These local IPC limits are separate from the provider's 64 KiB envelope.
 
-Schema 3 adds queues, placements, stream counters and session modes. Earlier stores
+Schema 3 adds queues, placements, stream counters and session modes. Schema 4 adds
+devices/invitations and removes local-only placement constraints. Earlier stores
 migrate transactionally, preserving IDs, objectives, checkpoints, events and audits. Each assignment starts at
 `ready`, revision 1. Creation is one SQLite transaction. On opening Core, abandoned
 `running` tasks become `paused` once, their pending requests are invalidated, and

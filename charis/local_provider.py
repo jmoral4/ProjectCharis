@@ -8,7 +8,7 @@ import threading
 from urllib.parse import urlsplit
 
 from .provider import MAX_MESSAGE_BYTES, ProviderError, CapabilityUnavailable
-from .ipc import decode
+from .wire import decode
 
 
 class LocalProvider:

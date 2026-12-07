@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from charis.core import Core
-from charis.schema import migrate_to_v2, migrate_to_v3
+from charis.schema import migrate_to_v2, migrate_to_v3, migrate_to_v4
 from charis.store import Store, StoreError, MAX_OBJECTIVE_BYTES, RECOVERY_RESERVE_BYTES
 
 
@@ -126,4 +126,37 @@ class MigrationTests(unittest.TestCase):
         with Store(self.state) as store:
             self.assertEqual(store.connection.execute("PRAGMA foreign_keys").fetchone()[0], 1)
             self.assertEqual(store.show(1)["checkpoint_event_id"], 2)
+
+    def legacy_v3(self):
+        path = self.legacy_v2()
+        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("BEGIN IMMEDIATE")
+            migrate_to_v3(db)
+            db.execute("COMMIT")
+        return path
+
+    def test_v3_migration_preserves_history_and_records_remote_placement(self):
+        self.legacy_v3()
+        with Store(self.state) as store:
+            self.assertEqual(store.show(1)["checkpoint_event_id"], 2)
+            self.assertEqual(store.show(1)["requests"][0]["device"], "local")
+            core = Core(store)
+            device = "a" * 32
+            core.configure(1, "relay:" + device, "synthetic-remote", device)
+            request_id, _ = core.prepare(1, "ask", question="Synthetic follow-up")
+            self.assertEqual(core.request_status(request_id)["request"]["device"], device)
+            self.assertEqual(store.connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(store.connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_failed_v4_migration_preserves_v3_database_bytes(self):
+        path = self.legacy_v3(); before = path.read_bytes()
+        def fail(db):
+            migrate_to_v4(db)
+            raise RuntimeError("v4 interrupted")
+        with patch("charis.store.migrate_to_v4", fail), self.assertRaises(RuntimeError):
+            with Store(self.state): pass
+        self.assertEqual(path.read_bytes(), before)
+        with Store(self.state) as store:
+            self.assertEqual(store.connection.execute("PRAGMA foreign_keys").fetchone()[0], 1)
 from contextlib import closing

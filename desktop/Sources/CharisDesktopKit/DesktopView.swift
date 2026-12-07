@@ -117,19 +117,26 @@ public struct DesktopView: View {
                 Picker("Main model", selection: Binding(get: { store.selected?.provider ?? store.newProvider }, set: { provider in
                     if store.selectedId == nil { store.newProvider = provider } else { Task { await store.configure(provider) } }
                 })) {
-                    ForEach(store.providers) { provider in
+                    ForEach(store.placementOptions) { provider in
                         Text("\(provider.label) · \(provider.model)\(provider.ready ? "" : " · unavailable")")
                             .tag(provider.provider)
                             .disabled(provider.syntheticOnly && store.selected?.mode != "synthetic")
                     }
                 }.labelsHidden().frame(maxWidth: 280)
                     .disabled(store.busy || store.selected?.lifecycleState == "running" || (store.selected?.queuedCount ?? 0) > 0 || store.selected?.state == "cancelled")
-                Picker("Device", selection: .constant("local")) { Text("This Mac").tag("local") }
-                    .frame(width: 150).disabled(true)
+                Picker("Device", selection: Binding(get: { store.selectedDevice }, set: { device in
+                    Task { await store.configureDevice(device) }
+                })) {
+                    ForEach(store.deviceOptions) { provider in
+                        Text(provider.deviceLabel).tag(provider.device)
+                            .disabled(provider.syntheticOnly && store.selected?.mode != "synthetic")
+                    }
+                }.frame(width: 180)
+                    .disabled(store.busy || store.selected?.lifecycleState == "running" || (store.selected?.queuedCount ?? 0) > 0 || store.selected?.state == "cancelled")
                 Spacer(minLength: 0)
             }
             if let selected = store.selected, let provider = store.providers.first(where: { $0.provider == selected.provider }), provider.syntheticOnly {
-                Text("Demo only · Loaded state unknown · Cancellation closes this request; server computation may continue.")
+                Text("Demo only · Loaded: \(provider.loaded.map { $0 ? "yes" : "no" } ?? "unknown") · Cancellation closes this request; server computation may continue.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }.padding(.horizontal, 28).padding(.vertical, 22)

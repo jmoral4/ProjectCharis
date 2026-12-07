@@ -13,13 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CoreProcess:
-    def __init__(self, state):
+    def __init__(self, state, *serve_args):
         self.state = state
+        self.serve_args = serve_args
         self.process = None
 
     def start(self):
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "charis", "--state-dir", str(self.state), "serve"],
+            [sys.executable, "-m", "charis", "--state-dir", str(self.state), "serve", *self.serve_args],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             cwd=ROOT, start_new_session=True,
         )

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import ipaddress
 from pathlib import Path
 import sqlite3
 import sys
@@ -27,7 +28,17 @@ def main(argv=None):
                         default=Path.home() / "Library" / "Application Support" / "Charis",
                         help="private state directory outside the checkout")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("serve", help="run the persistent Core in the foreground")
+    serving = commands.add_parser("serve", help="run the persistent Core in the foreground")
+    serving.add_argument("--relay-bind", type=ipaddress.ip_address, help="Explicit IP on which to enable Relay TLS")
+    serving.add_argument("--relay-port", type=int, default=7443)
+    commands.add_parser("mesh-init", help="create Mesh identity in the OS credential store; Core must be stopped")
+    commands.add_parser("invite", help="print a five-minute single-use invitation; transfer privately")
+    commands.add_parser("devices", help="list pending, approved and revoked devices")
+    approve = commands.add_parser("approve-device", help="approve the fingerprint shown on the Relay machine")
+    approve.add_argument("device")
+    approve.add_argument("fingerprint")
+    revoke = commands.add_parser("revoke-device", help="revoke device and invalidate its outstanding work")
+    revoke.add_argument("device")
     commands.add_parser("ping", help="check the running Core")
     commands.add_parser("shutdown", help="stop Core, pausing unfinished work")
     inventory = commands.add_parser("inventory", help="list approved models and current capabilities")
@@ -39,7 +50,7 @@ def main(argv=None):
     configure.add_argument("task_id", type=_task_id)
     configure.add_argument("--provider", required=True)
     configure.add_argument("--model", required=True)
-    configure.add_argument("--device", choices=("local",), default="local")
+    configure.add_argument("--device", default="local")
     demo_ask = commands.add_parser("demo-ask", help="queue a bundled demo follow-up")
     demo_ask.add_argument("task_id", type=_task_id)
     demo_ask.add_argument("question_index", type=int, choices=(0, 1))
@@ -70,9 +81,18 @@ def main(argv=None):
             command.add_argument("--new-turn", action="store_true", help="renew an exhausted turn's budget")
     args = parser.parse_args(argv)
     try:
+        if args.command == "mesh-init":
+            from .certificates import initialize
+            from .store import Store
+            with Store(args.state_dir) as store:
+                identity = initialize(store.path)
+            print(json.dumps({"fingerprint": identity["fingerprint"]}))
+            return 0
         if args.command == "serve":
             from .service import serve
-            serve(args.state_dir)
+            if not 0 <= args.relay_port <= 65535:
+                raise StoreError("Relay port must be between 0 (automatic) and 65535")
+            serve(args.state_dir, relay_bind=(str(args.relay_bind), args.relay_port) if args.relay_bind else None)
             return 0
         if args.command in ("new", "ask"):
             raw = sys.stdin.buffer.read(MAX_OBJECTIVE_BYTES + 1)
@@ -106,6 +126,10 @@ def main(argv=None):
             command_args["question_index"] = args.question_index
         if args.command == "retry-queue":
             command_args["queue_id"] = args.queue_id
+        if args.command in ("approve-device", "revoke-device"):
+            command_args["device"] = args.device
+        if args.command == "approve-device":
+            command_args["fingerprint"] = args.fingerprint
         result = call(args.state_dir, args.command.replace("-", "_"), command_args)
         if isinstance(result, dict) and result.get("admission") == "failed":
             print(json.dumps(result, ensure_ascii=True, indent=2))

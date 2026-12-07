@@ -167,3 +167,29 @@ def migrate_to_v3(connection):
     if connection.execute("PRAGMA foreign_key_check").fetchone():
         raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
     connection.execute("PRAGMA user_version = 3")
+
+
+def migrate_to_v4(connection):
+    """Remove local-only placement constraints while preserving IDs and FKs."""
+    for table in ("sessions", "requests", "queue_items"):
+        sql = connection.execute("SELECT sql FROM sqlite_schema WHERE name=?", (table,)).fetchone()[0]
+        sql = sql.replace("CREATE TABLE " + table, "CREATE TABLE " + table + "_v4", 1)
+        sql = sql.replace('CREATE TABLE "' + table + '"', 'CREATE TABLE "' + table + '_v4"', 1)
+        sql = sql.replace("CHECK(device = 'local')", "").replace("CHECK(device='local')", "")
+        connection.execute(sql)
+        connection.execute(f"INSERT INTO {table}_v4 SELECT * FROM {table}")
+        connection.execute(f"DROP TABLE {table}")
+        connection.execute(f"ALTER TABLE {table}_v4 RENAME TO {table}")
+    connection.execute("CREATE INDEX pending_chat_queue ON queue_items(task_id,state,id)")
+    connection.execute("""CREATE TABLE devices (
+        id TEXT PRIMARY KEY, label TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
+        certificate TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','revoked')),
+        created_at REAL NOT NULL, last_seen REAL, model TEXT,
+        inventory_revision INTEGER NOT NULL DEFAULT 0
+    ) STRICT""")
+    connection.execute("""CREATE TABLE invitations (
+        digest TEXT PRIMARY KEY, expires_at REAL NOT NULL, consumed_by TEXT REFERENCES devices(id)
+    ) STRICT""")
+    if connection.execute("PRAGMA foreign_key_check").fetchone():
+        raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
+    connection.execute("PRAGMA user_version = 4")

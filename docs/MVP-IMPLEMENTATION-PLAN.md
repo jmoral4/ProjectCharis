@@ -26,20 +26,28 @@ restricted to bundled demo sessions; containment is unverified. See the
 [live report and exact evidence](LOCAL-MODEL-VALIDATION.md) and
 [Desktop development](DESKTOP-DEVELOPMENT.md) for build, use and test instructions.
 
-**Next selected milestone — Relay and manual placement (milestone 3).** The full
-distributed MVP is not complete. Build the following reviewable increments:
+**Milestone 3 implementation status — 7 December 2026.** Authenticated Relay pairing,
+revocation, standalone packaging and manual placement are implemented. Local tests
+cover mutual TLS, single-use invitations, approval, stale inventory, deduplication,
+revocation and recovery. Separate Core/Relay processes also passed real Qwen3
+loopback streaming and in-flight revocation with Keychain-backed credentials.
+The Windows RTX desktop and laptop are unavailable; their installation, credential
+storage, LAN and GPU checks remain pending in the
+[remote smoke/integration checklist](REMOTE-SMOKE-CHECKLIST.md). See
+[Relay setup and limitations](RELAY-DEVELOPMENT.md). The full distributed MVP is
+not complete. Track these increments against their actual acceptance gates:
 
-1. Add a durable device registry and single-use invitation lifecycle, with expiry,
+1. Implemented locally: a durable device registry and single-use invitation lifecycle, with expiry,
    atomic consumption and revocation tests. Define the versioned Relay contract
    and keep owner commands exclusively on the private Unix socket.
-2. Add separately installable Relay commands, OS credential storage, pinned Core
+2. Implemented; Windows validation pending: separately installable Relay commands, OS credential storage, pinned Core
    identity and mutual TLS. Exercise wrong fingerprints, expired/reused invitations
    and reconnect after revocation using disposable local certificates. Remote
    listening remains off until explicitly configured by the owner.
-3. Connect versioned inventory, heartbeats and request routing to per-chat manual
+3. Implemented locally: versioned inventory, heartbeats and request routing connected to per-chat manual
    placement. Require fresh readiness and safe loaded-model admission, then test
    busy devices, disappearing models and disconnect recovery.
-4. Validate synthetic workloads on the actual RTX desktop and laptop. Record
+4. Pending remote hardware: validate synthetic workloads on the actual RTX desktop and laptop. Record
    installation, model variants, identity and update ownership per machine before
    claiming the milestone passed. Local transport simulations cannot meet that gate.
 

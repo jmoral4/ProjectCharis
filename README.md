@@ -2,7 +2,7 @@
 
 Charis is a local-first personal AI assistant designed to run conversations and delegate work across your own computers. For each chat, you choose the main agent, any reviewer, and the model and device each uses.
 
-**Status** — Milestones 1 and 2 are implemented with a durable Core, native macOS Desktop, independent chat queues, streaming transcripts and model/device selections. Core keeps work running when Desktop closes. Live synthetic validation with Ollama and Qwen3 now covers streaming, queued follow-ups, cancellation and crash recovery. Private model workloads remain blocked pending containment verification. Next is milestone 3: authenticated Relay pairing and manual placement. See the [live validation report](docs/LOCAL-MODEL-VALIDATION.md), [Desktop setup](docs/DESKTOP-DEVELOPMENT.md) and [Core/CLI development](CONTRIBUTING.md#local-core-development).
+**Status** — Core and native macOS Desktop support durable concurrent chats. Milestone 3 now adds authenticated Relay pairing, revocation and manual device placement, validated locally over mutual TLS with real Qwen3 inference. A standalone Relay targets Windows and macOS; the two Windows RTX hosts still need their [remote smoke/integration checks](docs/REMOTE-SMOKE-CHECKLIST.md). Private model workloads remain blocked pending containment verification. See [Relay setup](docs/RELAY-DEVELOPMENT.md), [local model validation](docs/LOCAL-MODEL-VALIDATION.md), [Desktop setup](docs/DESKTOP-DEVELOPMENT.md) and [Core/CLI development](CONTRIBUTING.md#local-core-development).
 
 [Product architecture](docs/PROPOSAL-charis-product-architecture.md) · [MVP implementation plan](docs/MVP-IMPLEMENTATION-PLAN.md) · [Long-term goals](goals.md)
 

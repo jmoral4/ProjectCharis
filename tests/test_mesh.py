@@ -1,0 +1,248 @@
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import time
+import struct
+import unittest
+
+from charis.certificates import context, initialize
+from charis.relay import Relay, connect, join
+from charis.relay_protocol import MAX_FRAME, message, read, send, validate
+from charis.wire import encode, frame
+from charis.service import CoreService
+from charis.store import Store, StoreError
+from tests.test_local_provider import FixtureServer
+
+
+class MemoryVault:
+    def __init__(self): self.keys = {}
+    def put(self, identity, secret):
+        if identity in self.keys: raise StoreError("Duplicate key")
+        self.keys[identity] = secret
+    def get(self, identity): return self.keys[identity]
+    def delete(self, identity): del self.keys[identity]
+
+
+async def until(probe, timeout=5):
+    async with asyncio.timeout(timeout):
+        while not (result := probe()):
+            await asyncio.sleep(0.01)
+        return result
+
+
+class MeshTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="charis-mesh-", dir="/tmp")
+        self.root = Path(self.temp.name)
+        self.state = self.root / "core"
+        self.state.mkdir(mode=0o700)
+        self.vault = MemoryVault()
+        await asyncio.to_thread(initialize, self.state, self.vault)
+        self.store = Store(self.state).__enter__()
+        self.service = CoreService(self.store, vault=self.vault)
+        await self.service.mesh.start("127.0.0.1", 0)
+        self.fixture = FixtureServer()
+        self.relays = []
+        self.tasks = []
+
+    async def asyncTearDown(self):
+        for task in self.tasks: task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        await self.service.mesh.close()
+        for job, cancel in list(self.service.jobs.values()):
+            cancel.set(); job.cancel()
+        await asyncio.gather(*(job for job, _ in list(self.service.jobs.values())), return_exceptions=True)
+        for relay in self.relays: relay.db.close()
+        self.store.__exit__(None, None, None)
+        await asyncio.to_thread(self.fixture.close)
+        self.temp.cleanup()
+
+    async def paired(self, name="device", approve=True):
+        directory = self.root / name; directory.mkdir(mode=0o700)
+        invitation = self.service.mesh.invite()
+        response = await join(directory, invitation, "127.0.0.1", name,
+                              self.fixture.endpoint, "fixture-small", self.vault)
+        if approve: self.service.mesh.approve(response["device"], response["fingerprint"])
+        return directory, response, invitation
+
+    async def start_relay(self, directory):
+        relay = Relay(directory, self.vault); self.relays.append(relay)
+        task = asyncio.create_task(relay.session()); self.tasks.append(task)
+        provider = "relay:" + relay.config["device"]
+        await until(lambda: any(row["provider"] == provider and row["ready"] for row in self.service.registry.inventory()))
+        return relay, task, provider
+
+    def demo(self, device):
+        task = self.service.dispatch("new_demo", {"fixture_id": "storage"})
+        self.service.dispatch("configure", {"task_id": task, "provider": "relay:" + device, "model": "fixture-small", "device": device})
+        return task
+
+    async def test_pair_requires_correct_pin_single_use_and_local_approval(self):
+        invitation = self.service.mesh.invite()
+        wrong = dict(invitation, fingerprint="0" * 64)
+        path = self.root / "wrong"; path.mkdir(mode=0o700)
+        with self.assertRaisesRegex(StoreError, "fingerprint"):
+            await join(path, wrong, "127.0.0.1", "wrong", self.fixture.endpoint, "fixture-small", self.vault)
+        digest = hashlib.sha256(invitation["token"].encode()).hexdigest()
+        self.assertIsNone(self.store.connection.execute("SELECT consumed_by FROM invitations WHERE digest=?", (digest,)).fetchone()[0])
+        directory, response, used = await self.paired(approve=False)
+        self.assertEqual(self.service.mesh.devices()[0]["state"], "pending")
+        config = json.loads((directory / "relay.json").read_text())
+        reader, writer = await connect(config, context(config, self.vault))
+        await send(writer, message("hello", device=response["device"]))
+        with self.assertRaises(asyncio.IncompleteReadError): await read(reader)
+        writer.close(); await writer.wait_closed()
+        with self.assertRaises(StoreError): self.service.mesh.approve(response["device"], "0" * 64)
+        self.service.mesh.approve(response["device"], response["fingerprint"])
+        other = self.root / "reused"; other.mkdir(mode=0o700)
+        with self.assertRaises(asyncio.IncompleteReadError):
+            await join(other, used, "127.0.0.1", "reused", self.fixture.endpoint, "fixture-small", self.vault)
+        self.assertEqual(len(self.service.mesh.devices()), 1)
+        self.assertNotIn(invitation["token"], "\n".join(self.store.connection.iterdump()))
+
+    async def test_expired_and_concurrent_invitation_consumption(self):
+        invitation = self.service.mesh.invite()
+        self.store.connection.execute("UPDATE invitations SET expires_at=?", (time.time() - 1,))
+        path = self.root / "expired"; path.mkdir(mode=0o700)
+        with self.assertRaises(asyncio.IncompleteReadError):
+            await join(path, invitation, "127.0.0.1", "expired", self.fixture.endpoint, "fixture-small", self.vault)
+        fresh = self.service.mesh.invite()
+        calls = []
+        for name in ("race-a", "race-b"):
+            path = self.root / name; path.mkdir(mode=0o700)
+            calls.append(join(path, fresh, "127.0.0.1", name, self.fixture.endpoint, "fixture-small", self.vault))
+        results = await asyncio.gather(*calls, return_exceptions=True)
+        self.assertEqual(sum(isinstance(result, dict) for result in results), 1)
+        self.assertEqual(len(self.service.mesh.devices()), 1)
+
+    async def test_missing_certificate_and_other_device_certificate_cannot_authenticate(self):
+        directory, response, _ = await self.paired()
+        config = json.loads((directory / "relay.json").read_text())
+        reader, writer = await connect(config, context({}, bootstrap=True))
+        await send(writer, message("hello", device=response["device"]))
+        with self.assertRaises(asyncio.IncompleteReadError): await read(reader)
+        writer.close(); await writer.wait_closed()
+        other, other_response, _ = await self.paired("other")
+        reader, writer = await connect(config, context(config, self.vault))
+        await send(writer, message("hello", device=other_response["device"]))
+        with self.assertRaises(asyncio.IncompleteReadError): await read(reader)
+        writer.close(); await writer.wait_closed()
+        self.assertFalse(self.service.mesh.peers)
+
+    async def test_wire_version_frame_limit_owner_operations_and_inventory_replay(self):
+        directory, response, _ = await self.paired()
+        config = json.loads((directory / "relay.json").read_text())
+        for raw in (frame(encode({"v": 99, "kind": "hello", "device": response["device"]}, MAX_FRAME)),
+                    frame(encode({"v": 1, "kind": "shutdown"}, MAX_FRAME)), struct.pack("!I", MAX_FRAME + 1)):
+            reader, writer = await connect(config, context(config, self.vault))
+            writer.write(raw); await writer.drain()
+            with self.assertRaises(asyncio.IncompleteReadError): await read(reader)
+            writer.close(); await writer.wait_closed()
+        reader, writer = await connect(config, context(config, self.vault))
+        await send(writer, message("hello", device=response["device"]))
+        await read(reader)
+        inventory = message("inventory", revision=1, model="fixture-small", loaded=True, context_tokens=None)
+        await send(writer, inventory); await send(writer, inventory)
+        with self.assertRaises(asyncio.IncompleteReadError): await read(reader)
+        writer.close(); await writer.wait_closed()
+        self.assertFalse(self.service.mesh.peers)
+        self.assertFalse(self.service.stopping)
+
+    async def test_mtls_routes_only_synthetic_work_and_records_real_device(self):
+        directory, response, _ = await self.paired()
+        relay, _, provider = await self.start_relay(directory)
+        regular = self.service.core.new("PRIVATE_OTHER_CHAT_MARKER")
+        with self.assertRaises(StoreError):
+            self.service.dispatch("configure", {"task_id": regular, "provider": provider, "model": "fixture-small", "device": response["device"]})
+        first, second = self.demo(response["device"]), self.demo(response["device"])
+        self.fixture.mode = "reasoning_live_validation"
+        self.service.dispatch("run", {"task_id": first})
+        queued = self.service.dispatch("run", {"task_id": second})
+        self.assertEqual(queued["admission"], "pending")
+        self.assertEqual(self.service.core.show(second)["requests"], [])
+        await until(lambda: self.service.core.status(second)["state"] == "waiting")
+        for task in (first, second):
+            saved = self.service.core.show(task)
+            self.assertEqual(saved["requests"][0]["device"], response["device"])
+            self.assertEqual(saved["requests"][0]["status"], "accepted")
+            self.assertTrue(any(event["kind"] == "stream" for event in saved["events"]))
+            self.assertNotIn("REASONING_MUST_NOT_BE_SAVED", json.dumps(saved))
+        self.assertNotIn("PRIVATE_OTHER_CHAT_MARKER", json.dumps(self.fixture.requests))
+        self.assertEqual(relay.db.execute("SELECT count(*) FROM attempts").fetchone()[0], 2)
+
+    async def test_revocation_invalidates_running_and_queued_work_before_disconnect(self):
+        directory, response, _ = await self.paired()
+        relay, _, _ = await self.start_relay(directory)
+        first, second = self.demo(response["device"]), self.demo(response["device"])
+        self.fixture.mode = "slow"
+        admitted = self.service.dispatch("run", {"task_id": first})
+        self.service.dispatch("run", {"task_id": second})
+        await until(lambda: self.service.core.show(first)["requests"][0]["stream_sequence"] > 0)
+        other = self.service.core.new("Independent scripted work")
+        self.service.dispatch("run", {"task_id": other, "script": "slow"})
+        self.service.mesh.revoke(response["device"])
+        self.assertEqual(self.service.core.status(first)["state"], "paused")
+        saved = self.service.core.show(first)
+        self.assertEqual(saved["requests"][0]["outcome"], "device_revoked")
+        self.assertEqual(saved["turns"][0]["remaining_calls"], 11)
+        self.assertEqual(self.service.core.show(second)["queue"][0]["state"], "failed")
+        self.assertFalse(self.service.core.accept_response(admitted["request_id"], json.dumps({"v": 1, "op": "answer", "request_id": admitted["request_id"], "text": "late", "refs": []}).encode()))
+        with self.assertRaises(asyncio.IncompleteReadError): await relay.session()
+        await until(lambda: self.service.core.status(other)["state"] == "waiting")
+        self.assertEqual(self.service.mesh.devices()[0]["state"], "revoked")
+
+    async def test_stale_inventory_and_disappearing_loaded_model_decline(self):
+        directory, response, _ = await self.paired()
+        relay, _, provider = await self.start_relay(directory)
+        task = self.demo(response["device"])
+        self.service.registry.relay_seen[provider] = time.monotonic() - 21
+        with self.assertRaises(StoreError): self.service.dispatch("run", {"task_id": task})
+        self.assertEqual(self.service.core.show(task)["requests"], [])
+        self.service.registry.relay_seen[provider] = time.monotonic()
+        self.fixture.loaded = False
+        self.service.dispatch("run", {"task_id": task})
+        await until(lambda: self.service.core.status(task)["state"] == "paused")
+        self.assertFalse(any(method == "POST" for method, _, _ in self.fixture.requests))
+
+    async def test_disconnect_preserves_budget_and_requires_new_attempt_on_resume(self):
+        directory, response, _ = await self.paired()
+        relay, connection, provider = await self.start_relay(directory)
+        self.fixture.mode = "slow"
+        task = self.demo(response["device"])
+        first = self.service.dispatch("run", {"task_id": task})
+        await until(lambda: self.service.core.show(task)["requests"][0]["stream_sequence"] > 0)
+        connection.cancel(); await asyncio.gather(connection, return_exceptions=True)
+        await until(lambda: self.service.core.status(task)["state"] == "paused")
+        self.assertEqual(self.service.core.status(task)["remaining_calls"], 11)
+        before = len(self.fixture.requests)
+        # Reconstruct Core registry as after restart: persistent placement stays offline.
+        restarted = CoreService(self.store, vault=self.vault)
+        entry = next(row for row in restarted.registry.inventory() if row["provider"] == provider)
+        self.assertFalse(entry["ready"]); self.assertIsNone(entry["loaded"])
+        self.assertEqual(restarted.core.status(task)["state"], "paused")
+        self.fixture.mode = "answer"
+        connection = asyncio.create_task(relay.session()); self.tasks.append(connection)
+        await until(lambda: self.service.registry.entries[provider]["ready"])
+        self.assertEqual(len([r for r in self.fixture.requests[before:] if r[0] == "POST"]), 0)
+        second = self.service.dispatch("resume", {"task_id": task})
+        await until(lambda: self.service.core.status(task)["state"] == "waiting")
+        self.assertNotEqual(first["request_id"], second["request_id"])
+        self.assertEqual(self.service.core.status(task)["remaining_calls"], 10)
+        # Replaying an already journaled dispatch must never call the provider again.
+        count = len([r for r in self.fixture.requests if r[0] == "POST"])
+        peer = self.service.mesh.peers[response["device"]]
+        await send(peer.writer, message("dispatch", request_id=first["request_id"], model="fixture-small", payload="{}", timeout=90))
+        await until(lambda: response["device"] not in self.service.mesh.peers)
+        self.assertEqual(len([r for r in self.fixture.requests if r[0] == "POST"]), count)
+        relay.db.close(); self.relays.remove(relay)
+        reopened = Relay(directory, self.vault); self.relays.append(reopened)
+        self.assertEqual(reopened.db.execute("SELECT count(*) FROM attempts").fetchone()[0], 2)
+
+
+class RelayProtocolTests(unittest.TestCase):
+    def test_rejects_owner_commands_addresses_boolean_counters_and_unknown_fields(self):
+        for value in ({"v": 1, "kind": "shutdown"}, message("inventory", revision=True, model="x", loaded=True, context_tokens=None),
+                      message("dispatch", request_id="a"*32, model="x", payload="{}", timeout=90, endpoint="http://host/")):
+            with self.assertRaises(StoreError): validate(value)

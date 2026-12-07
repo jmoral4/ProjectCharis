@@ -238,10 +238,10 @@ class Core:
             self.db.execute(
                 """INSERT INTO requests
                    (id, task_id, turn_id, revision, provider, model, scenario, deadline,
-                    status, context_refs, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_flight', ?, ?)""",
+                    status, context_refs, created_at, device)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_flight', ?, ?, ?)""",
                 (request_id, task_id, turn["id"], revision, session["provider"], session["model"], script,
-                 min(turn["deadline"], now + CALL_SECONDS), json.dumps(refs), now),
+                 min(turn["deadline"], now + CALL_SECONDS), json.dumps(refs), now, session["device"]),
             )
             self.db.execute(
                 "UPDATE turns SET state = 'running', remaining_calls = remaining_calls - 1, active_request_id = ? WHERE id = ?",

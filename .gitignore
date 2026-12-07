@@ -9,6 +9,7 @@ __pycache__/
 desktop/.build/
 desktop/.swiftpm/
 desktop/dist/
+relay/dist/
 
 # Local credentials and operator configuration
 .env

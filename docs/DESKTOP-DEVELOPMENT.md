@@ -47,7 +47,8 @@ default engine when upgrading the toolchain.
 - **New chat** starts a free-form conversation using Scripted A or Scripted B.
   These are explicitly simulated providers, each with capacity one.
 - Select the main model and device independently for each chat. This milestone
-  offers only **This Mac**; remote devices arrive with Relay. Placement changes are
+  offers **This Mac** and paired Relay devices with reported models. See
+  [Relay setup](RELAY-DEVELOPMENT.md). Placement changes are
   refused while the chat has active or queued work. Each dispatched request records
   its actual provider, model and device separately from later settings.
 - **Send** during an active turn queues the next question. Each chat runs turns in
@@ -71,6 +72,11 @@ event, audit, turn, request and checkpoint IDs are preserved. Model/provider fie
 are no longer fixed to the scripted provider; queues, session modes, store identity
 and bounded stream counters are added. Migration failures roll back without
 replacing the store.
+
+Schema 4 removes local-only placement constraints and adds durable devices and
+invitations. Existing sessions, queues, checkpoints and audit records are preserved.
+The device selector filters models to the selected machine. Saved Relay placements
+remain visible as offline after restart until fresh authenticated inventory arrives.
 
 ## Configuring a local endpoint
 

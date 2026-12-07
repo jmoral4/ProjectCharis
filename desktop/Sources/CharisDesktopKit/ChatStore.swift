@@ -31,6 +31,14 @@ public final class ChatStore: ObservableObject {
         self.client = client ?? CoreClient(stateDirectory: stateDirectory)
     }
     public var selected: ChatSummary? { chats.first { $0.id == selectedId } }
+    public var selectedDevice: String {
+        selected?.device ?? providers.first(where: { $0.provider == newProvider })?.device ?? "local"
+    }
+    public var deviceOptions: [ProviderInfo] {
+        var seen = Set<String>()
+        return providers.filter { seen.insert($0.device).inserted }
+    }
+    public var placementOptions: [ProviderInfo] { providers.filter { $0.device == selectedDevice } }
     public var lines: [TranscriptLine] {
         guard let selected else { return [] }
         return ledgers[selected.id]?.transcript(activeRequest: selected.lifecycleState == "running" ? selected.activeRequestId : nil) ?? []
@@ -152,6 +160,11 @@ public final class ChatStore: ObservableObject {
         await action {
             _ = try await client.call("configure", ["task_id": .int(id), "provider": .string(entry.provider), "model": .string(entry.model), "device": .string(entry.device)])
         }
+    }
+    public func configureDevice(_ device: String) async {
+        let options = providers.filter { $0.device == device && (!$0.syntheticOnly || selected?.mode == "synthetic") }
+        guard let entry = options.first(where: { $0.model == selected?.model }) ?? options.first else { return }
+        if selectedId == nil { newProvider = entry.provider } else { await configure(entry.provider) }
     }
     public func runOrResume() async {
         guard let chat = selected else { return }

@@ -15,6 +15,7 @@ from .ipc import (IO_TIMEOUT, MAX_COMMAND_BYTES, MAX_RESPONSE_BYTES, PROTOCOL_VE
 from .provider import SCRIPT_SCENARIOS, ScriptedProvider, CapabilityUnavailable
 from .providers import ProviderRegistry, SYNTHETIC_FIXTURES
 from .store import Store, StoreError, validate_objective
+from .mesh import Mesh
 
 
 MAX_CLIENTS = 64
@@ -43,6 +44,9 @@ def validate_command(message):
         "configure": ({"task_id", "provider", "model", "device"}, {"task_id", "provider", "model", "device"}),
         "chat": ({"task_id"}, {"task_id"}),
         "queue_status": ({"queue_id"}, {"queue_id"}), "retry_queue": ({"queue_id"}, {"queue_id"}),
+        "invite": (set(), set()), "devices": (set(), set()),
+        "approve_device": ({"device", "fingerprint"}, {"device", "fingerprint"}),
+        "revoke_device": ({"device"}, {"device"}),
     }
     if command not in fields or not fields[command][0] <= set(args) <= fields[command][1]:
         raise ProtocolError("Unknown command or invalid command fields.")
@@ -62,6 +66,8 @@ def validate_command(message):
             raise ProtocolError("Invalid placement or fixture identifier.")
     if "request_id" in args and (type(args["request_id"]) is not str or not re.fullmatch(r"[0-9a-f]{32}", args["request_id"])):
         raise ProtocolError("Invalid request ID.")
+    if "fingerprint" in args and (type(args["fingerprint"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", args["fingerprint"])):
+        raise ProtocolError("Invalid certificate fingerprint.")
     for key in ("objective", "question"):
         if key in args:
             validate_objective(args[key])
@@ -101,7 +107,7 @@ def prepare_socket(path):
 
 
 class CoreService:
-    def __init__(self, store):
+    def __init__(self, store, *, relay_bind=None, vault=None):
         self.core = Core(store)
         self.path = socket_path(store.path)
         self.stop = asyncio.Event()
@@ -111,6 +117,8 @@ class CoreService:
         self.jobs = {}
         self.registry = ProviderRegistry(store.path)
         self.inventory_lock = asyncio.Lock()
+        self.relay_bind = relay_bind
+        self.mesh = Mesh(self, vault)
 
     def dispatch(self, command, args):
         if self.stopping:
@@ -123,6 +131,14 @@ class CoreService:
             return {"stopping": True}
         if command == "inventory":
             return self.registry.inventory()
+        if command == "invite":
+            return self.mesh.invite()
+        if command == "devices":
+            return self.mesh.devices()
+        if command == "approve_device":
+            return self.mesh.approve(args["device"], args["fingerprint"])
+        if command == "revoke_device":
+            return self.mesh.revoke(args["device"])
         if command == "fixtures":
             return [{"id": key, **value} for key, value in SYNTHETIC_FIXTURES.items()]
         if command == "new_demo":
@@ -138,7 +154,8 @@ class CoreService:
             row = self.core.queue_status(args["queue_id"])["queue"]
             if row["state"] not in ("interrupted", "failed"):
                 raise StoreError("Only interrupted or failed queued work can be retried.")
-            return self.enqueue(row["task_id"], row["command"], row["question"], bool(row["new_turn"]), (row["script"] if row["provider"] != "local-openai" else None), retry=True, retry_of=row["id"])
+            current_provider = self.core.chat(row["task_id"])["session"]["provider"]
+            return self.enqueue(row["task_id"], row["command"], row["question"], bool(row["new_turn"]), (row["script"] if current_provider in ("scripted", "scripted-b") else None), retry=True, retry_of=row["id"])
         if command == "demo_ask":
             session = self.core.chat(args["task_id"])["session"]
             fixture = SYNTHETIC_FIXTURES.get(session["fixture_id"])
@@ -156,6 +173,7 @@ class CoreService:
                 job[1].set()  # Persistence precedes best-effort compute cancellation.
                 request = self.core.request_status(task["active_request_id"])["request"]
                 self.registry.cancel(request["provider"], request["id"])
+                self.mesh.cancel(request["device"], request["id"])
             return result
         if command == "new":
             return self.core.new(args["objective"])
@@ -182,7 +200,7 @@ class CoreService:
         entry = self.registry.resolve(session["provider"], session["model"], session["device"], session["mode"])
         if not entry["ready"]:
             raise StoreError("Selected provider is unavailable; refresh inventory before retrying.")
-        if script is not None and session["provider"] == "local-openai":
+        if script is not None and session["provider"] not in ("scripted", "scripted-b"):
             raise StoreError("Explicit --script fixtures require a scripted provider; no work was queued.")
         queue_id = self.core.enqueue(task_id, command, question=question, new_turn=new_turn, script=script or "answer", retry_of=retry_of)
         self.pump()
@@ -254,17 +272,18 @@ class CoreService:
                     accepted = asyncio.run_coroutine_threadsafe(self.record_stream(request_id, sequence, text), loop).result(timeout=IO_TIMEOUT)
                     if not accepted:
                         raise StoreError("Stream is no longer active.")
-                raw = await asyncio.wait_for(
-                    asyncio.to_thread(self.registry.complete, request["provider"], request["model"], script, payload, cancel, on_chunk),
-                    timeout=remaining,
-                )
+                operation = (self.mesh.complete(request, payload) if request["provider"].startswith("relay:")
+                    else asyncio.to_thread(self.registry.complete, request["provider"], request["model"], script, payload, cancel, on_chunk))
+                raw = await asyncio.wait_for(operation, timeout=remaining)
             except TimeoutError:
                 cancel.set()
                 self.registry.cancel(request["provider"], request_id)
+                self.mesh.cancel(request["device"], request_id)
                 self.core.fail_request(request_id, "deadline_exceeded", "timed_out")
             except asyncio.CancelledError:
                 cancel.set()
                 self.registry.cancel(request["provider"], request_id)
+                self.mesh.cancel(request["device"], request_id)
                 raise
             except CapabilityUnavailable:
                 self.registry.entries[request["provider"]].update(streaming=False, ready=False, reason="streaming_unsupported")
@@ -339,15 +358,18 @@ class CoreService:
         signals = []
         inventory_task = None
         try:
+            if self.relay_bind is not None:
+                await self.mesh.start(*self.relay_bind)
             server = await asyncio.start_unix_server(self.handle, sock=listener, limit=MAX_COMMAND_BYTES + 4)
             for sig in (signal.SIGINT, signal.SIGTERM):
                 loop.add_signal_handler(sig, self.stop.set)
                 signals.append(sig)
-            print('{"ready":true,"protocol":1}', flush=True)
+            print('{"ready":true,"protocol":2}', flush=True)
             inventory_task = asyncio.create_task(self.inventory_loop())
             await self.stop.wait()
         finally:
             self.stopping = True
+            await self.mesh.close()
             if inventory_task:
                 inventory_task.cancel()
                 await asyncio.gather(inventory_task, return_exceptions=True)
@@ -380,6 +402,6 @@ class CoreService:
             raise StoreError("Core stopped after an internal or storage failure; committed work remains recoverable.")
 
 
-def serve(state_dir):
+def serve(state_dir, *, relay_bind=None):
     with Store(state_dir) as store:
-        asyncio.run(CoreService(store).run())
+        asyncio.run(CoreService(store, relay_bind=relay_bind).run())

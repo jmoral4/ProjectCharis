@@ -28,6 +28,7 @@ class ProviderRegistry:
             for key, label in (("scripted", "Scripted A"), ("scripted-b", "Scripted B"))
         }
         self.local = None
+        self.relay_seen = {}
         self.last_inventory = 0.0
         path = state_dir / "providers.json"
         try:
@@ -78,15 +79,18 @@ class ProviderRegistry:
             row = dict(entry)
             if key == "local-openai" and time.monotonic() - self.last_inventory > 30:
                 row.update(ready=False, reason="inventory_stale")
+            if (key.startswith("relay:") and row["reason"] in (None, "model_unavailable")
+                    and time.monotonic() - self.relay_seen.get(key, 0) > 20):
+                row.update(ready=False, loaded=None, reason="inventory_stale")
             result.append(row)
         return result
 
     def resolve(self, provider, model, device, mode):
         entry = next((row for row in self.inventory() if row["provider"] == provider), None)
-        if entry is None or entry["model"] != model or device != "local":
+        if entry is None or entry["model"] != model or device != entry["device"]:
             raise StoreError("Selected model or device is unavailable.")
         if entry["synthetic_only"] and mode != "synthetic":
-            raise StoreError("Local inference is restricted to bundled demo chats until containment is verified.")
+            raise StoreError("Model inference is restricted to bundled demo chats until containment is verified.")
         return entry
 
     def complete(self, provider, model, script, payload, cancel, on_chunk):

@@ -13,10 +13,10 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from .schema import migrate_to_v2, migrate_to_v3
+from .schema import migrate_to_v2, migrate_to_v3, migrate_to_v4
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_OBJECTIVE_BYTES = 64 * 1024
 MAX_DATABASE_BYTES = 256 * 1024 * 1024
 MAX_SNAPSHOT_ROWS = 2000
@@ -27,8 +27,7 @@ DATABASE = "charis.sqlite3"
 STATE_FILES = (DATABASE, "core.lock", DATABASE + "-journal", DATABASE + "-wal", DATABASE + "-shm")
 
 
-class StoreError(Exception):
-    """An actionable error safe to display without private input or diagnostics."""
+from .errors import StoreError
 
 
 def validate_objective(objective):
@@ -107,7 +106,7 @@ class Store:
             self.connection.row_factory = sqlite3.Row
             self.connection.execute("PRAGMA foreign_keys = ON")
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, SCHEMA_VERSION):
+            if version not in (0, 1, 2, 3, SCHEMA_VERSION):
                 raise StoreError(f"Unsupported schema version {version}; this Charis supports version {SCHEMA_VERSION}.")
             page_size = self.connection.execute("PRAGMA page_size").fetchone()[0]
             pages = self.connection.execute("PRAGMA page_count").fetchone()[0]
@@ -128,6 +127,13 @@ class Store:
                         migrate_to_v3(self.connection)
                 finally:
                     self.connection.execute("PRAGMA foreign_keys = ON")
+            if version in (0, 1, 2, 3):
+                self.connection.execute("PRAGMA foreign_keys = OFF")
+                try:
+                    with self._transaction():
+                        migrate_to_v4(self.connection)
+                finally:
+                    self.connection.execute("PRAGMA foreign_keys = ON")
             # Detect incomplete/foreign stores before accepting commands.
             for table, columns in (
                 ("tasks", "id, session_id, objective, state, revision, active_turn_id, checkpoint_event_id"),
@@ -137,6 +143,8 @@ class Store:
                 ("requests", "id, task_id, turn_id, revision, provider, model, scenario, deadline, status, outcome, context_refs, created_at"),
                 ("events", "id, session_id, task_id, sequence, turn_id, request_id, origin, kind, content, time"),
                 ("audit", "id, task_id, event_id, request_id, operation, outcome, reason_code, time"),
+                ("devices", "id, label, fingerprint, certificate, state, created_at, last_seen, model, inventory_revision"),
+                ("invitations", "digest, expires_at, consumed_by"),
             ):
                 self.connection.execute(f"SELECT {columns} FROM {table} LIMIT 0")
             return self

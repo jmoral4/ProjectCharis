@@ -1,0 +1,119 @@
+{
+  "started_at": "2026-12-07T22:31:11.489678+00:00",
+  "os": "macOS-27.2-arm64-arm-64bit-Mach-O",
+  "checks": {
+    "pair_approve_packaged_relay_mtls": "pass",
+    "live_routed_stream_and_actual_placement": "pass",
+    "live_revoke_and_reconnect_denial": "pass"
+  },
+  "result": "pass",
+  "windows_and_remote_hosts": "unverified",
+  "containment": "unverified",
+  "engine_compute_cancellation": "unverified",
+  "source_sha256": [
+    {
+      "path": "charis/__init__.py",
+      "sha256": "538b03493c00f7b11c37b391c89c9ee123cf4fff05b7c479e13b19242eb123eb"
+    },
+    {
+      "path": "charis/__main__.py",
+      "sha256": "e3286939544d8abde3c3f18778de631f6f659ee27042bf71f4399dfcff651745"
+    },
+    {
+      "path": "charis/certificates.py",
+      "sha256": "919dcb3b359fed27b1d30a48e634a33af6c61554dfb85c06daec6b7ec0bf55d8"
+    },
+    {
+      "path": "charis/client.py",
+      "sha256": "9eeb853c8beadb9ba7bffcc06d23d91eef00729a83dca243685ded957e77a74e"
+    },
+    {
+      "path": "charis/core.py",
+      "sha256": "44a58dd6902ae8a93eabc2e25b131c53c0584608f1b2ae6b794f6d7ba0f706d4"
+    },
+    {
+      "path": "charis/errors.py",
+      "sha256": "4131fa047ceb04cd4d87230386bd4865a0a1093357fc67644c83fcfe09350c01"
+    },
+    {
+      "path": "charis/ipc.py",
+      "sha256": "45a09bb396b79bb1b5ec7ab21b5fd25d105320f65916ab990fbc76753daa0ea5"
+    },
+    {
+      "path": "charis/keyvault.py",
+      "sha256": "05176d0981b4f3021e8397991baaea18f1f5ebf69860c17efee9574e4c85d6ba"
+    },
+    {
+      "path": "charis/local_provider.py",
+      "sha256": "1811ac0c6b19f5e010ec7f41944c2b481acceab5780ddcf0c0e94c9cc8e37052"
+    },
+    {
+      "path": "charis/mesh.py",
+      "sha256": "2572416419db4ff591b7170ce318e80ec63400e09483ebf3913477dbe76ce039"
+    },
+    {
+      "path": "charis/provider.py",
+      "sha256": "5c0cc78e6256a85d6c2813c10fb09f091cb45522e33f599c106a0c20b1338a2a"
+    },
+    {
+      "path": "charis/providers.py",
+      "sha256": "c4f981dd0b5043646b7f407d2e9a7fc54e96677e1cf23e1a7f6a58ce6dadbb0c"
+    },
+    {
+      "path": "charis/relay.py",
+      "sha256": "6eb1055505cd85be4d4a76fb5a3af6292bcb48aab22973c697addd039036d708"
+    },
+    {
+      "path": "charis/relay_files.py",
+      "sha256": "0323e52d9dcb1535084e787ade3747a6affd492ed9adacb6ee6a4a5f362c3710"
+    },
+    {
+      "path": "charis/relay_protocol.py",
+      "sha256": "ec5bed73b8541258195a3ac21e75980903f33de1618210b9b189ea0d356c18c2"
+    },
+    {
+      "path": "charis/schema.py",
+      "sha256": "d8fbb9de6da3c994a5f09b4afd65b6acbc7733c547ec77a905733adce5096fad"
+    },
+    {
+      "path": "charis/service.py",
+      "sha256": "86bc56e720e7513adbfc5d3dbb398e45daf93647299f25a29a0bfda4af7ed806"
+    },
+    {
+      "path": "charis/store.py",
+      "sha256": "4b714db65f586c0d251b2fc7a771fb987a1c7d1e31f90e4bfc84ca6a93806dfe"
+    },
+    {
+      "path": "charis/windows_security.py",
+      "sha256": "a347951308e67a3bb7ef21bfe47234c6fdaf001a26ea7db7405e1d74fbe7d5fb"
+    },
+    {
+      "path": "charis/wire.py",
+      "sha256": "7752167cf60255de8bcfbbbb268251dfe15f7f94fddbd52ce38bdebe65be531a"
+    },
+    {
+      "path": "scripts/validate-relay.py",
+      "sha256": "0d08939a4623c45bbb9991525dd7ae7d688150b43f23c9f921d569e700cddbdb"
+    }
+  ],
+  "engine": {
+    "engine": "Ollama",
+    "version": "0.40.18",
+    "model": "qwen3:4b",
+    "digest": "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
+    "details": {
+      "parent_model": "",
+      "format": "gguf",
+      "family": "qwen3",
+      "families": [
+        "qwen3"
+      ],
+      "parameter_size": "4.0B",
+      "quantization_level": "Q4_K_M"
+    },
+    "size_vram": 43498560552
+  },
+  "answer": "In a fictional notes app, SQLite's atomic transactions ensure that note operations (e.g., saving, editing) are treated as indivisible units of work, preventing partial updates or data corruption if the system crashes during writes. This guarantees consistency and reliability for the app's data storage. Meanwhile, Markdown's portability allows notes to be stored as plain text files that can be easily shared, version-controlled, and rendered across platforms (e.g., converting to HTML for web viewing or PDF for printing) without losing formatting or structure. Thus, SQLite provides robust transactional integrity, while Markdown enables seamless cross-platform compatibility and flexible content management for the notes app.",
+  "stream_chunks": 130,
+  "finished_at": "2026-12-07T22:31:34.459612+00:00"
+}

@@ -15,6 +15,8 @@ private actor DraftTransport: CoreTransport {
     let delayedCommand: String?
     private var acknowledgement: CheckedContinuation<Void, Never>?
     private var observer: CheckedContinuation<Void, Never>?
+    private var placement: [String: JSONValue] = [:]
+    func configuredPlacement() -> [String: JSONValue] { placement }
     init(_ identity: String, delayedCommand: String? = nil) {
         self.identity = identity; self.delayedCommand = delayedCommand
     }
@@ -28,6 +30,7 @@ private actor DraftTransport: CoreTransport {
             await withCheckedContinuation { acknowledgement = $0; observer?.resume(); observer = nil }
         }
         switch command {
+        case "configure": placement = args; return .object([:])
         case "ping": return .object(["store_id": .string(identity)])
         case "status", "inventory": return .array([])
         case "new": return .int(2)
@@ -119,6 +122,26 @@ struct ProjectionChecks {
     @MainActor static func main() async throws {
         try reconnectAndFinal(); try invalidHistory(); try inertTextAndCancel(); try draftsStayScoped()
         try await draftsStayScopedAcrossStores(); try await acknowledgementsPreserveEdits()
-        print("6 native checks passed")
+        try await remotePlacement()
+        print("7 native checks passed")
+    }
+    @MainActor static func remotePlacement() async throws {
+        let transport = DraftTransport("placement")
+        let store = ChatStore(stateDirectory: "/fixture", client: transport)
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        store.chats = try decoder.decode([ChatSummary].self, from: Data("""
+        [{"id":1,"session_id":1,"title":"Demo","state":"ready","lifecycle_state":"ready","provider":"scripted","model":"scripted-v1","device":"local","mode":"synthetic","queued_count":0,"history_cursor":1}]
+        """.utf8))
+        store.selectedId = 1
+        store.providers = try decoder.decode([ProviderInfo].self, from: Data("""
+        [{"provider":"scripted","label":"Scripted","model":"scripted-v1","device":"local","device_label":"This Mac","ready":true,"streaming":true,"tools":false,"synthetic_only":false,"cancellation":"cooperative"},
+         {"provider":"relay:device","label":"Relay","model":"loaded-model","device":"device","device_label":"RTX laptop","ready":true,"loaded":true,"streaming":true,"tools":false,"synthetic_only":true,"cancellation":"connection_only"}]
+        """.utf8))
+        try expect(store.deviceOptions.count == 2, "Remote device missing from selector")
+        try expect(store.placementOptions.count == 1, "Model list includes a different device")
+        await store.configureDevice("device")
+        let placement = await transport.configuredPlacement()
+        try expect(placement["device"]?.string == "device" && placement["model"]?.string == "loaded-model"
+                   && placement["provider"]?.string == "relay:device", "Device selection lost actual model placement")
     }
 }
