@@ -10,7 +10,9 @@ The [project goals](../goals.md) and [architecture blueprint](../README.md) desc
 
 ## First change in milestone 1
 
-Build this from the repository root in a single reviewable change. All commands below are targets for the implementation. The repository currently contains design documents and contributor tooling.
+Build this from the repository root in a single reviewable change. All commands below are targets for the implementation. The starting repository contained design documents and contributor tooling.
+
+**Implementation status — 7 December 2026:** The first change is implemented in `charis/`, with offline restart and failure tests in `tests/test_restart.py` and a CI test job. See [development instructions](../CONTRIBUTING.md#local-core-development). This completes only the first-change boundary below; sessions, scripted execution and the persistent Core service remain to complete milestone 1.
 
 1. Follow [CONTRIBUTING.md](../CONTRIBUTING.md) for hooks and commit subjects. Use a local virtual environment with no runtime packages. On this Mac, prefer `/opt/homebrew/bin/python3`. It reported Python 3.15.2 and SQLite 3.54.1 and created an in-memory FTS5 table on 6 December. The default system Python was 3.9.6. Record the chosen interpreter in the development instructions.
 2. Create `charis/__init__.py`, `charis/__main__.py`, `charis/store.py`, `tests/__init__.py` and `tests/test_restart.py`. Use `argparse`, `sqlite3`, `unittest` and a temporary state directory. Put the environment outside the checkout or ignore it before creating it.

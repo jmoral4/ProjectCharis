@@ -1,5 +1,49 @@
 # Contributing to Project Charis
 
+## Local Core development
+
+Run from the repository root. The first milestone uses only the Python standard
+library: no runtime packages, model weights, inference service or network access
+are required. Use Python 3.11 or newer with SQLite 3.37 or newer (STRICT tables).
+On the development Mac, `/opt/homebrew/bin/python3` was verified as Python 3.15.2
+with SQLite 3.54.1 on 7 December 2026. The system Python is not the selected runtime.
+The `.venv/` directory is ignored before creation.
+
+```sh
+/opt/homebrew/bin/python3 -m venv --without-pip .venv
+.venv/bin/python -m unittest discover -s tests -v
+state=$(mktemp -d)
+printf '%s\n' 'Compare the three proposals' | .venv/bin/python -m charis --state-dir "$state" new
+.venv/bin/python -m charis --state-dir "$state" show 1
+```
+
+`new` reads at most 64 KiB of UTF-8 from stdin, preserves the exact text (including
+trailing newlines), and prints the committed assignment ID. `show ID` prints JSON
+with the saved objective, state, revision, events and audit records. Terminal
+controls are escaped. Read private objectives from stdin, rather than command
+arguments or shell history; the example above uses synthetic text.
+
+Default state lives under `~/Library/Application Support/Charis/`. Use a directory
+outside the checkout, owned by your OS account with mode 0700. Charis creates
+missing directories privately, creates files under umask 077, and refuses unsafe
+state-directory/file permissions, symlinks at the state directory or its files,
+and hard-linked state files. Parent paths may include OS aliases such as `/var`.
+Each command takes a nonblocking exclusive OS lock, including reads; a concurrent
+command receives an error and can retry. Lock-file existence alone does not mean
+the store is locked. A process exit releases the lock automatically.
+
+Schema 1 contains only assignments, creation events and corresponding audit
+records. Each assignment starts at `ready`, revision 1. Creation is one SQLite
+transaction; reads add no records. Corrupt, unversioned nonempty or unknown-version
+stores are rejected without replacement. If a command exits after committing but
+before printing its ID, inspect the store before retrying: creation has no retry
+deduplication yet. The database contains plaintext; audit entries exclude raw
+objectives. Sessions, inference and a persistent Core service are later changes.
+
+CI runs the same offline unittest command on macOS and Linux with Python 3.14.
+Setup actions acquire the interpreter; the test suite installs no packages and
+makes no network calls.
+
 ## Commit messages
 
 Use `<prefix>: <message>` on the first line, for example `USER: some message`
