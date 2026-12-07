@@ -1,4 +1,4 @@
-"""Owner command handlers shared by the embedded CLI and future Core service.
+"""Owner command handlers shared by the Core service and offline unit tests.
 
 Only the store owns SQLite. Provider execution happens between transactions;
 request IDs, revisions, budgets and all state changes remain host-controlled.
@@ -47,6 +47,31 @@ class Core:
         ).fetchall()
         result = [dict(row) for row in rows]
         return result[0] if task_id is not None else result
+
+    def request_status(self, request_id):
+        request = self._request(request_id)
+        return {"request": request, "task": self.status(request["task_id"])}
+
+    def events(self, task_id, *, after=0, limit=20):
+        task = self.store.task(task_id)
+        rows = self.db.execute(
+            "SELECT * FROM events WHERE task_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
+            (task_id, after, limit + 1),
+        ).fetchall()
+        events = [dict(row) for row in rows[:limit]]
+        return {"session_id": task["session_id"], "events": events,
+                "cursor": events[-1]["sequence"] if events else after, "has_more": len(rows) > limit}
+
+    def prepare(self, task_id, command, *, question=None, new_turn=False, script="answer"):
+        """Commit dispatch before the service schedules any provider work."""
+        if command not in ("run", "ask", "resume"):
+            raise StoreError("Unknown execution command.")
+        if command == "ask":
+            validate_objective(question)
+        return self._prepare(task_id, command, question=question, new_turn=new_turn, script=script)
+
+    def fail_request(self, request_id, reason, status):
+        self._fail(request_id, reason, status)
 
     def recover(self):
         """The exclusive owner pauses abandoned work once, without dispatching."""
@@ -158,7 +183,7 @@ class Core:
         return request_id, payload
 
     def _execute(self, task_id, command, *, question=None, new_turn=False, script="answer"):
-        request_id, payload = self._prepare(task_id, command, question=question, new_turn=new_turn, script=script)
+        request_id, payload = self.prepare(task_id, command, question=question, new_turn=new_turn, script=script)
         if self.clock() >= self._request(request_id)["deadline"]:
             self._fail(request_id, "deadline_exceeded", "timed_out")
             return self.status(task_id)

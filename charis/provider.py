@@ -1,11 +1,13 @@
 """Pure offline provider and bounded answer contract; no tools or external I/O."""
 
 import json
+import threading
 
 
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_EXCERPT_BYTES = 8 * 1024
-SCRIPT_SCENARIOS = ("answer", "fail", "invalid")
+SCRIPT_SCENARIOS = ("answer", "fail", "invalid", "slow")
+SCRIPT_DELAY_SECONDS = 2
 SCRIPTED_ANSWER = "Scripted provider completed this turn. No model inference was performed."
 
 
@@ -70,8 +72,10 @@ class ScriptedProvider:
             raise ValueError("Unknown scripted scenario.")
         self.scenario = scenario
 
-    def complete(self, payload):
+    def complete(self, payload, *, cancel=None):
         request = json.loads(payload)
+        if self.scenario == "slow" and (cancel or threading.Event()).wait(SCRIPT_DELAY_SECONDS):
+            raise ProviderError("Synthetic provider cancelled")
         if self.scenario == "fail":
             raise ProviderError("Synthetic provider failure")
         reply = {"v": 1, "request_id": request["request_id"], "op": "answer",

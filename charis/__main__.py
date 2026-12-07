@@ -1,4 +1,4 @@
-"""Offline CLI for creating and recovering durable assignments."""
+"""Owner CLI for the persistent local Core."""
 
 import argparse
 import json
@@ -6,8 +6,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from .store import MAX_OBJECTIVE_BYTES, Store, StoreError, validate_objective
-from .core import Core
+from .store import MAX_OBJECTIVE_BYTES, StoreError, validate_objective
+from .client import call, wait_for_request
 from .provider import SCRIPT_SCENARIOS
 
 
@@ -27,6 +27,9 @@ def main(argv=None):
                         default=Path.home() / "Library" / "Application Support" / "Charis",
                         help="private state directory outside the checkout")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("serve", help="run the persistent Core in the foreground")
+    commands.add_parser("ping", help="check the running Core")
+    commands.add_parser("shutdown", help="stop Core, pausing unfinished work")
     commands.add_parser("new", help="read an objective from UTF-8 stdin; print its ID")
     show = commands.add_parser("show", help="print a saved assignment as JSON")
     show.add_argument("task_id", type=_task_id)
@@ -34,17 +37,26 @@ def main(argv=None):
     status.add_argument("task_id", type=_task_id, nargs="?")
     cancel = commands.add_parser("cancel", help="terminally cancel an assignment")
     cancel.add_argument("task_id", type=_task_id)
+    events = commands.add_parser("events", help="read a page of committed events after a cursor")
+    events.add_argument("task_id", type=_task_id)
+    events.add_argument("--after", type=int, default=0)
+    events.add_argument("--limit", type=int, default=20)
     for name, help_text in (("run", "run a ready assignment with the offline scripted provider"),
                             ("ask", "read a follow-up from UTF-8 stdin and start a new turn"),
                             ("resume", "explicitly retry a paused turn with a fresh request ID")):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("task_id", type=_task_id)
+        command.add_argument("--detach", action="store_true", help="return after dispatch is committed")
         command.add_argument("--script", choices=SCRIPT_SCENARIOS, default="answer",
                              help="offline fixture (default: answer; no model is called)")
         if name == "resume":
             command.add_argument("--new-turn", action="store_true", help="renew an exhausted turn's budget")
     args = parser.parse_args(argv)
     try:
+        if args.command == "serve":
+            from .service import serve
+            serve(args.state_dir)
+            return 0
         if args.command in ("new", "ask"):
             raw = sys.stdin.buffer.read(MAX_OBJECTIVE_BYTES + 1)
             if len(raw) > MAX_OBJECTIVE_BYTES:
@@ -54,27 +66,31 @@ def main(argv=None):
             except UnicodeDecodeError:
                 raise StoreError("The objective must be valid UTF-8.") from None
             validate_objective(objective)
-        with Store(args.state_dir) as store:
-            core = Core(store)
-            if args.command == "new":
-                result = core.new(objective)
-            elif args.command == "ask":
-                result = core.ask(args.task_id, objective, script=args.script)
-            elif args.command == "run":
-                result = core.run(args.task_id, script=args.script)
-            elif args.command == "resume":
-                result = core.resume(args.task_id, new_turn=args.new_turn, script=args.script)
-            else:
-                result = getattr(core, args.command)(args.task_id)
-            # ASCII JSON escapes terminal controls and preserves exact input.
-            print(json.dumps(result, ensure_ascii=True, indent=2))
+        command_args = {}
+        if getattr(args, "task_id", None) is not None:
+            command_args["task_id"] = args.task_id
+        if args.command == "new":
+            command_args["objective"] = objective
+        if args.command == "ask":
+            command_args["question"] = objective
+        if args.command in ("run", "ask", "resume"):
+            command_args["script"] = args.script
+        if args.command == "resume":
+            command_args["new_turn"] = args.new_turn
+        if args.command == "events":
+            command_args.update(after=args.after, limit=args.limit)
+        result = call(args.state_dir, args.command, command_args)
+        if args.command in ("run", "ask", "resume") and not args.detach:
+            result = wait_for_request(args.state_dir, result["active_request_id"])
+        # ASCII JSON escapes terminal controls and preserves exact input.
+        print(json.dumps(result, ensure_ascii=True, indent=2))
         return 0
     except StoreError as error:
         print(f"charis: {error}", file=sys.stderr)
     except (OSError, sqlite3.Error):
         print("charis: Cannot access private state; check ownership, permissions, disk space and database integrity.", file=sys.stderr)
     except KeyboardInterrupt:
-        print("charis: Interrupted. Inspect status before explicitly retrying or resuming.", file=sys.stderr)
+        print("charis: Viewer detached; Core work continues. Inspect status before retrying.", file=sys.stderr)
         return 130
     return 1
 

@@ -10,6 +10,7 @@ import unittest
 from charis.store import Store, StoreError
 from charis.core import Core
 from charis.provider import ScriptedProvider
+from tests.service_helpers import restarted_cli
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,10 +22,7 @@ class ExecutionTests(unittest.TestCase):
         self.state = Path(self.temp.name) / "state"
 
     def cli(self, *args, text=None):
-        return subprocess.run(
-            [sys.executable, "-m", "charis", "--state-dir", str(self.state), *args],
-            input=text, text=True, capture_output=True, cwd=ROOT, timeout=10,
-        )
+        return restarted_cli(self.state, *args, text=text)
 
     def ok(self, *args, text=None):
         result = self.cli(*args, text=text)

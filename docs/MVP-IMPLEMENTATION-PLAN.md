@@ -12,7 +12,7 @@ The [project goals](../goals.md) and [architecture blueprint](../README.md) desc
 
 Build this from the repository root in a single reviewable change. All commands below are targets for the implementation. The starting repository contained design documents and contributor tooling.
 
-**Implementation status — 7 December 2026:** The first change is committed as `495394c`. Milestone 1 step 2 adds schema-2 sessions, turns and requests, the scripted provider, shared Core handlers for `run`, `ask`, `status`, `resume` and `cancel`, and offline migration, contract, budget and crash tests. See [development instructions](../CONTRIBUTING.md#local-core-development). The long-lived Core service in step 3 remains: this embedded CLI still holds an exclusive lock for the whole command, so concurrent-client inspection/cancellation and detach-on-disconnect are not yet available. No live model or containment verification is claimed by the scripted tests.
+**Implementation status — 7 December 2026:** The first change is committed as `495394c`, and sessions/scripted execution as `152af82`. Milestone 1 step 3 now adds a persistent Core with a private owner-checked Unix socket, CLI clients, concurrent inspection, task-scoped cancellation, detached execution and cursor-based event reads. Offline tests cover second-Core exclusion, client interruption, graceful shutdown, killed-Core recovery without redispatch, deadlines and late results. See [development instructions](../CONTRIBUTING.md#local-core-development). Core is started explicitly with `serve`; Desktop and live inference remain later work. No live model or containment verification is claimed by the scripted tests.
 
 1. Follow [CONTRIBUTING.md](../CONTRIBUTING.md) for hooks and commit subjects. Use a local virtual environment with no runtime packages. On this Mac, prefer `/opt/homebrew/bin/python3`. It reported Python 3.15.2 and SQLite 3.54.1 and created an in-memory FTS5 table on 6 December. The default system Python was 3.9.6. Record the chosen interpreter in the development instructions.
 2. Create `charis/__init__.py`, `charis/__main__.py`, `charis/store.py`, `tests/__init__.py` and `tests/test_restart.py`. Use `argparse`, `sqlite3`, `unittest` and a temporary state directory. Put the environment outside the checkout or ignore it before creating it.
@@ -29,6 +29,10 @@ printf '%s\n' 'Compare the three proposals' | "$PY" -m charis --state-dir "$stat
 ```
 
 **Stop the first change here.** A fresh store assigns task 1. The second process must recover it without importing an inference library, starting a service or reading any user configuration. The command examples use synthetic text. Read private objectives, questions and decisions from stdin to keep them out of shell history and process arguments.
+
+The first-change commands above describe the original embedded CLI. In the current
+service build, start `charis --state-dir "$state" serve` in another terminal before
+issuing owner commands against that directory; see the contributor instructions.
 
 ## Components and authority
 

@@ -1,4 +1,4 @@
-"""Durable embedded Core storage. Each command exclusively owns the private store.
+"""Durable Core storage. A single Core exclusively owns the private store.
 
 No providers, configuration loading, or background work belong in this layer.
 The owner account is trusted; other users must not be able to access the state.
@@ -97,7 +97,7 @@ class Store:
             try:
                 fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise StoreError("The state directory is in use by another Charis command. Retry after it finishes.") from None
+                raise StoreError("The state directory is in use by another Charis Core or command.") from None
             database = self.path / DATABASE
             mode = "rw" if database.exists() else "rwc"
             self.connection = sqlite3.connect(database.as_uri() + "?mode=" + mode, uri=True, isolation_level=None)

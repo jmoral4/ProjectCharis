@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+from tests.service_helpers import restarted_cli
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,10 +23,7 @@ class RestartTests(unittest.TestCase):
         self.state = Path(self.temp.name) / "state"
 
     def cli(self, *args, objective=None):
-        return subprocess.run(
-            [sys.executable, "-m", "charis", "--state-dir", str(self.state), *args],
-            input=objective, text=True, capture_output=True, cwd=ROOT, timeout=10,
-        )
+        return restarted_cli(self.state, *args, text=objective)
 
     def create(self, objective="Compare the three proposals\n"):
         result = self.cli("new", objective=objective)

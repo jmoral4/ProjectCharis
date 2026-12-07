@@ -2,7 +2,7 @@
 
 Charis is a local-first personal AI assistant designed to run conversations and delegate work across your own computers. For each chat, you choose the main agent, any reviewer, and the model and device each uses.
 
-**Status** — Milestone 1, sessions and scripted execution implemented: the offline CLI saves assignments, runs deterministic turns, accepts follow-up questions and resumes interrupted work explicitly. Atomic SQLite checkpoints, request validation and persisted budgets protect recovery. The persistent Core service, live inference and Desktop are still planned. See [local development and CLI usage](CONTRIBUTING.md#local-core-development).
+**Status** — Milestone 1's offline Core and CLI are implemented. A persistent Core owns SQLite and serves owner-checked commands over a private Unix socket. Clients can inspect and cancel active scripted work, detach without stopping it, and recover committed history after a Core restart. Live inference and Desktop remain planned. See [local development and CLI usage](CONTRIBUTING.md#local-core-development).
 
 [Product architecture](docs/PROPOSAL-charis-product-architecture.md) · [MVP implementation plan](docs/MVP-IMPLEMENTATION-PLAN.md) · [Long-term goals](goals.md)
 

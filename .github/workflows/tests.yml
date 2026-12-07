@@ -20,4 +20,6 @@ jobs:
         with:
           python-version: '3.14'
       - name: Run standard-library-only offline tests
+        env:
+          PYTHONWARNINGS: error::ResourceWarning
         run: python -m unittest discover -s tests -v
