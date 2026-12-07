@@ -7,6 +7,8 @@ import sqlite3
 import sys
 
 from .store import MAX_OBJECTIVE_BYTES, Store, StoreError, validate_objective
+from .core import Core
+from .provider import SCRIPT_SCENARIOS
 
 
 def _task_id(value):
@@ -28,9 +30,22 @@ def main(argv=None):
     commands.add_parser("new", help="read an objective from UTF-8 stdin; print its ID")
     show = commands.add_parser("show", help="print a saved assignment as JSON")
     show.add_argument("task_id", type=_task_id)
+    status = commands.add_parser("status", help="summarize one assignment or all sessions")
+    status.add_argument("task_id", type=_task_id, nargs="?")
+    cancel = commands.add_parser("cancel", help="terminally cancel an assignment")
+    cancel.add_argument("task_id", type=_task_id)
+    for name, help_text in (("run", "run a ready assignment with the offline scripted provider"),
+                            ("ask", "read a follow-up from UTF-8 stdin and start a new turn"),
+                            ("resume", "explicitly retry a paused turn with a fresh request ID")):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("task_id", type=_task_id)
+        command.add_argument("--script", choices=SCRIPT_SCENARIOS, default="answer",
+                             help="offline fixture (default: answer; no model is called)")
+        if name == "resume":
+            command.add_argument("--new-turn", action="store_true", help="renew an exhausted turn's budget")
     args = parser.parse_args(argv)
     try:
-        if args.command == "new":
+        if args.command in ("new", "ask"):
             raw = sys.stdin.buffer.read(MAX_OBJECTIVE_BYTES + 1)
             if len(raw) > MAX_OBJECTIVE_BYTES:
                 raise StoreError("The objective exceeds the 64 KiB limit.")
@@ -40,19 +55,26 @@ def main(argv=None):
                 raise StoreError("The objective must be valid UTF-8.") from None
             validate_objective(objective)
         with Store(args.state_dir) as store:
+            core = Core(store)
             if args.command == "new":
-                print(store.new(objective))
+                result = core.new(objective)
+            elif args.command == "ask":
+                result = core.ask(args.task_id, objective, script=args.script)
+            elif args.command == "run":
+                result = core.run(args.task_id, script=args.script)
+            elif args.command == "resume":
+                result = core.resume(args.task_id, new_turn=args.new_turn, script=args.script)
             else:
-                # ASCII JSON escapes terminal controls, including embedded ANSI,
-                # while preserving the exact UTF-8 objective when decoded.
-                print(json.dumps(store.show(args.task_id), ensure_ascii=True, indent=2))
+                result = getattr(core, args.command)(args.task_id)
+            # ASCII JSON escapes terminal controls and preserves exact input.
+            print(json.dumps(result, ensure_ascii=True, indent=2))
         return 0
     except StoreError as error:
         print(f"charis: {error}", file=sys.stderr)
     except (OSError, sqlite3.Error):
         print("charis: Cannot access private state; check ownership, permissions, disk space and database integrity.", file=sys.stderr)
     except KeyboardInterrupt:
-        print("charis: Interrupted. Use show to check whether creation committed before retrying.", file=sys.stderr)
+        print("charis: Interrupted. Inspect status before explicitly retrying or resuming.", file=sys.stderr)
         return 130
     return 1
 

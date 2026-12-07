@@ -1,0 +1,254 @@
+"""Owner command handlers shared by the embedded CLI and future Core service.
+
+Only the store owns SQLite. Provider execution happens between transactions;
+request IDs, revisions, budgets and all state changes remain host-controlled.
+"""
+
+import json
+import time
+import uuid
+
+from .provider import (InvalidReply, MAX_EXCERPT_BYTES, SCRIPT_SCENARIOS,
+                       ScriptedProvider, encode_request, validate_answer)
+from .store import StoreError, validate_objective
+
+
+TURN_CALLS = 12
+TURN_SECONDS = 300
+CALL_SECONDS = 90
+
+
+class Core:
+    def __init__(self, store, *, provider=None, clock=time.time, fault=None):
+        self.store = store
+        self.db = store.connection
+        self.provider = provider
+        self.clock = clock
+        # Internal test seam, never read from environment, stdin or model output.
+        self.fault = fault or (lambda phase: None)
+        self.recover()
+
+    def new(self, objective):
+        return self.store.new(objective)
+
+    def show(self, task_id):
+        return self.store.show(task_id)
+
+    def status(self, task_id=None):
+        if task_id is not None:
+            self.store.task(task_id)
+        rows = self.db.execute(
+            """SELECT t.id, t.session_id, t.state, t.revision, t.active_turn_id,
+                      t.checkpoint_event_id, u.remaining_calls, u.deadline,
+                      u.active_request_id, s.history_cursor, s.provider, s.model
+               FROM tasks t JOIN sessions s ON s.id = t.session_id
+               LEFT JOIN turns u ON u.id = t.active_turn_id
+               WHERE (? IS NULL OR t.id = ?) ORDER BY t.id""", (task_id, task_id),
+        ).fetchall()
+        result = [dict(row) for row in rows]
+        return result[0] if task_id is not None else result
+
+    def recover(self):
+        """The exclusive owner pauses abandoned work once, without dispatching."""
+        with self.store._transaction():
+            for row in self.db.execute("SELECT * FROM tasks WHERE state = 'running'").fetchall():
+                task = dict(row)
+                self.db.execute(
+                    "UPDATE requests SET status = 'invalidated', outcome = 'interrupted' WHERE task_id = ? AND status = 'in_flight'",
+                    (task["id"],),
+                )
+                self.db.execute(
+                    "UPDATE turns SET state = 'paused', active_request_id = NULL WHERE id = ?",
+                    (task["active_turn_id"],),
+                )
+                self.db.execute("UPDATE tasks SET state = 'paused', revision = revision + 1 WHERE id = ?", (task["id"],))
+                self.store.event(task["id"], "recovered", {"reason": "interrupted"},
+                                 turn_id=task["active_turn_id"], operation="recover", reason="interrupted")
+
+    def run(self, task_id, *, script="answer"):
+        return self._execute(task_id, "run", script=script)
+
+    def ask(self, task_id, question, *, script="answer"):
+        validate_objective(question)
+        return self._execute(task_id, "ask", question=question, script=script)
+
+    def resume(self, task_id, *, new_turn=False, script="answer"):
+        return self._execute(task_id, "resume", new_turn=new_turn, script=script)
+
+    def _checkpoint(self, task):
+        if task["checkpoint_event_id"] is None:
+            return None
+        row = self.db.execute(
+            "SELECT id, content FROM events WHERE task_id = ? AND id = ? AND kind = 'answered'",
+            (task["id"], task["checkpoint_event_id"]),
+        ).fetchone()
+        if row is None:
+            raise StoreError("Saved checkpoint is invalid; refusing to dispatch.")
+        text = json.loads(row["content"])["text"]
+        raw = text.encode("utf-8")
+        return {"ref": f"event-{row['id']}",
+                "text": raw[:MAX_EXCERPT_BYTES].decode("utf-8", errors="ignore"),
+                "truncated": len(raw) > MAX_EXCERPT_BYTES}
+
+    def _prepare(self, task_id, command, *, question=None, new_turn=False, script="answer"):
+        if script not in SCRIPT_SCENARIOS:
+            raise StoreError("Unknown scripted scenario.")
+        now = self.clock()
+        with self.store._transaction():
+            self.store.check_capacity()
+            task = self.store.task(task_id)
+            required = {"run": "ready", "ask": "waiting", "resume": "paused"}[command]
+            if task["state"] != required:
+                raise StoreError(f"{command} requires an assignment in state {required}.")
+            turn = None
+            if command == "resume":
+                turn = dict(self.db.execute("SELECT * FROM turns WHERE id = ?", (task["active_turn_id"],)).fetchone())
+                exhausted = turn["remaining_calls"] == 0 or now >= turn["deadline"]
+                if new_turn and not exhausted:
+                    raise StoreError("The paused turn still has budget; resume it without --new-turn.")
+                if exhausted and not new_turn:
+                    raise StoreError("Turn budget or deadline exhausted; use resume --new-turn to authorize fresh work.")
+                question = turn["input"]
+            elif command == "run":
+                question = task["objective"]
+            if turn is None or new_turn:
+                if turn is not None:
+                    self.db.execute("UPDATE turns SET state = 'superseded' WHERE id = ?", (turn["id"],))
+                number = self.db.execute("SELECT coalesce(max(number), 0) + 1 FROM turns WHERE task_id = ?", (task_id,)).fetchone()[0]
+                turn_id = self.db.execute(
+                    """INSERT INTO turns (task_id, number, input, state, remaining_calls, deadline)
+                       VALUES (?, ?, ?, 'running', ?, ?)""",
+                    (task_id, number, question, TURN_CALLS, now + TURN_SECONDS),
+                ).lastrowid
+                turn = dict(self.db.execute("SELECT * FROM turns WHERE id = ?", (turn_id,)).fetchone())
+                self.store.event(task_id, "turn_started", {"input": question}, origin="owner",
+                                 turn_id=turn_id, operation=command)
+            else:
+                self.store.event(task_id, "resumed", {}, origin="owner", turn_id=turn["id"], operation="resume")
+            request_id = uuid.uuid4().hex
+            checkpoint = self._checkpoint(task)
+            try:
+                payload = encode_request({"v": 1, "request_id": request_id,
+                                          "objective": task["objective"], "input": question,
+                                          "checkpoint": checkpoint})
+            except ValueError:
+                raise StoreError("Request exceeds the 64 KiB envelope limit; no work was dispatched.") from None
+            refs = [checkpoint["ref"]] if checkpoint else []
+            revision = task["revision"] + 1
+            self.db.execute(
+                """INSERT INTO requests
+                   (id, task_id, turn_id, revision, provider, model, scenario, deadline,
+                    status, context_refs, created_at)
+                   VALUES (?, ?, ?, ?, 'scripted', 'scripted-v1', ?, ?, 'in_flight', ?, ?)""",
+                (request_id, task_id, turn["id"], revision, script,
+                 min(turn["deadline"], now + CALL_SECONDS), json.dumps(refs), now),
+            )
+            self.db.execute(
+                "UPDATE turns SET state = 'running', remaining_calls = remaining_calls - 1, active_request_id = ? WHERE id = ?",
+                (request_id, turn["id"]),
+            )
+            self.db.execute(
+                "UPDATE tasks SET state = 'running', revision = ?, active_turn_id = ? WHERE id = ?",
+                (revision, turn["id"], task_id),
+            )
+            self.store.event(task_id, "dispatched", {"provider": "scripted", "model": "scripted-v1", "scenario": script},
+                             turn_id=turn["id"], request_id=request_id, reason="dispatch_committed")
+            self.fault("before_dispatch_commit")
+        self.fault("after_dispatch_commit")
+        return request_id, payload
+
+    def _execute(self, task_id, command, *, question=None, new_turn=False, script="answer"):
+        request_id, payload = self._prepare(task_id, command, question=question, new_turn=new_turn, script=script)
+        if self.clock() >= self._request(request_id)["deadline"]:
+            self._fail(request_id, "deadline_exceeded", "timed_out")
+            return self.status(task_id)
+        provider = self.provider if self.provider is not None else ScriptedProvider(script)
+        try:
+            # Only bounded request bytes cross this interface, with no active SQL
+            # transaction, host environment or database handles in the request.
+            raw = provider.complete(payload)
+        except KeyboardInterrupt:
+            self._fail(request_id, "interrupted", "invalidated")
+            raise
+        except Exception:
+            self._fail(request_id, "provider_failed", "failed")
+        else:
+            self.fault("after_provider")
+            self.accept_response(request_id, raw)
+        return self.status(task_id)
+
+    def _request(self, request_id):
+        row = self.db.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
+        if row is None:
+            raise StoreError("Unknown request.")
+        return dict(row)
+
+    def _is_active(self, request):
+        task = self.store.task(request["task_id"])
+        turn = self.db.execute("SELECT * FROM turns WHERE id = ?", (request["turn_id"],)).fetchone()
+        return (request["status"] == "in_flight" and task["state"] == "running"
+                and task["revision"] == request["revision"] and task["active_turn_id"] == request["turn_id"]
+                and turn["state"] == "running" and turn["active_request_id"] == request["id"])
+
+    def _pause(self, request, reason, status):
+        self.db.execute("UPDATE requests SET status = ?, outcome = ? WHERE id = ?", (status, reason, request["id"]))
+        self.db.execute("UPDATE turns SET state = 'paused', active_request_id = NULL WHERE id = ?", (request["turn_id"],))
+        self.db.execute("UPDATE tasks SET state = 'paused', revision = revision + 1 WHERE id = ?", (request["task_id"],))
+        self.store.event(request["task_id"], "paused", {"reason": reason}, turn_id=request["turn_id"],
+                         request_id=request["id"], operation="answer", outcome="denied", reason=reason)
+
+    def _fail(self, request_id, reason, status):
+        with self.store._transaction():
+            request = self._request(request_id)
+            if self._is_active(request):
+                self._pause(request, reason, status)
+
+    def accept_response(self, request_id, raw):
+        """Commit one valid active result, or record a denial without its contents."""
+        request = self._request(request_id)
+        try:
+            answer = validate_answer(raw, request_id, set(json.loads(request["context_refs"])))
+        except InvalidReply:
+            answer = None
+        accepted = False
+        with self.store._transaction():
+            request = self._request(request_id)
+            if not self._is_active(request):
+                self.store.audit(request["task_id"], "answer", "denied", "stale_result", request_id=request_id)
+            elif self.clock() >= request["deadline"]:
+                self._pause(request, "deadline_exceeded", "timed_out")
+            elif answer is None:
+                self._pause(request, "invalid_reply", "rejected")
+            else:
+                event_id = self.store.event(
+                    request["task_id"], "answered", {"text": answer["text"], "refs": answer["refs"]},
+                    origin="provider", turn_id=request["turn_id"], request_id=request_id,
+                    operation="answer", reason="validated_answer",
+                )
+                self.db.execute("UPDATE requests SET status = 'accepted', outcome = 'answered' WHERE id = ?", (request_id,))
+                self.db.execute("UPDATE turns SET state = 'waiting', active_request_id = NULL WHERE id = ?", (request["turn_id"],))
+                self.db.execute(
+                    "UPDATE tasks SET state = 'waiting', revision = revision + 1, checkpoint_event_id = ? WHERE id = ?",
+                    (event_id, request["task_id"]),
+                )
+                self.fault("before_result_commit")
+                accepted = True
+        if accepted:
+            self.fault("after_result_commit")
+        return accepted
+
+    def cancel(self, task_id):
+        with self.store._transaction():
+            task = self.store.task(task_id)
+            if task["state"] != "cancelled":
+                self.db.execute(
+                    "UPDATE requests SET status = 'invalidated', outcome = 'cancelled' WHERE task_id = ? AND status = 'in_flight'",
+                    (task_id,),
+                )
+                self.db.execute(
+                    "UPDATE turns SET state = 'cancelled', active_request_id = NULL WHERE task_id = ? AND state IN ('running','paused')",
+                    (task_id,),
+                )
+                self.db.execute("UPDATE tasks SET state = 'cancelled', revision = revision + 1 WHERE id = ?", (task_id,))
+                self.store.event(task_id, "cancelled", {}, origin="owner", turn_id=task["active_turn_id"], operation="cancel")
+        return self.status(task_id)

@@ -1,0 +1,99 @@
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from charis.core import Core
+from charis.schema import migrate_to_v2
+from charis.store import Store, StoreError, MAX_OBJECTIVE_BYTES, RECOVERY_RESERVE_BYTES
+
+
+class MigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+
+    def legacy(self):
+        path = self.state / "charis.sqlite3"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript((Path(__file__).parent / "fixtures/schema_v1.sql").read_text())
+        path.chmod(0o600)
+        return path
+
+    def test_schema_one_migration_preserves_ids_content_and_audit(self):
+        self.legacy()
+        with Store(self.state) as store:
+            task = store.show(1)
+            self.assertEqual(task["objective"], "Preserve this synthetic objective exactly.")
+            self.assertEqual((task["state"], task["revision"]), ("ready", 1))
+            self.assertEqual(task["events"][0]["id"], 1)
+            self.assertEqual(task["events"][0]["time"], "2026-12-07T00:00:00+00:00")
+            self.assertEqual(task["audit"][0]["event_id"], 1)
+            self.assertEqual(task["session"]["history_cursor"], 1)
+            self.assertEqual(task["turns"], [])
+            core = Core(store)
+            self.assertEqual(core.run(1)["state"], "waiting")
+            self.assertEqual(store.new("New session"), 2)
+            self.assertEqual(store.connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(store.connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_migration_failure_rolls_back_schema_and_records(self):
+        path = self.legacy()
+        before = path.read_bytes()
+        def fail(connection):
+            migrate_to_v2(connection)
+            raise RuntimeError("migration interrupted")
+        with patch("charis.store.migrate_to_v2", fail), self.assertRaises(RuntimeError):
+            with Store(self.state):
+                pass
+        self.assertEqual(path.read_bytes(), before)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM tasks").fetchone()[0], 1)
+            self.assertFalse(db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'sessions'").fetchone())
+        with Store(self.state) as store:
+            self.assertEqual(store.show(1)["state"], "ready")
+
+    def test_cross_task_checkpoint_and_request_links_are_rejected(self):
+        with Store(self.state) as store:
+            core = Core(store)
+            first, second = core.new("First"), core.new("Second")
+            core.run(first)
+            core.run(second)
+            checkpoint = store.task(second)["checkpoint_event_id"]
+            with self.assertRaises(sqlite3.IntegrityError):
+                with store._transaction():
+                    store.connection.execute("UPDATE tasks SET checkpoint_event_id = ? WHERE id = ?", (checkpoint, first))
+            turn = store.task(first)["active_turn_id"]
+            request = store.show(second)["requests"][0]["id"]
+            with self.assertRaises(sqlite3.IntegrityError):
+                with store._transaction():
+                    store.connection.execute("UPDATE turns SET active_request_id = ? WHERE id = ?", (request, turn))
+
+    def test_commit_failure_leaves_no_partial_turn_or_budget_charge(self):
+        with Store(self.state) as store:
+            core = Core(store)
+            task_id = core.new("Synthetic commit failure")
+            before = core.show(task_id)
+            def deny_commit(action, first, second, database, source):
+                return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_TRANSACTION and first == "COMMIT" else sqlite3.SQLITE_OK
+            store.connection.set_authorizer(deny_commit)
+            with self.assertRaises(sqlite3.DatabaseError):
+                core.run(task_id)
+            store.connection.set_authorizer(None)
+            self.assertEqual(core.show(task_id), before)
+
+    def test_capacity_boundary_reserves_recovery_space(self):
+        with Store(self.state) as store:
+            db = store.connection
+            used = (db.execute("PRAGMA page_count").fetchone()[0] - db.execute("PRAGMA freelist_count").fetchone()[0]) * db.execute("PRAGMA page_size").fetchone()[0]
+            boundary = used + 4 * MAX_OBJECTIVE_BYTES + RECOVERY_RESERVE_BYTES
+            with patch("charis.store.MAX_DATABASE_BYTES", boundary):
+                store.check_capacity()
+            with patch("charis.store.MAX_DATABASE_BYTES", boundary - 1):
+                with self.assertRaises(StoreError):
+                    store.new("Must not fit")
+            self.assertEqual(db.execute("SELECT count(*) FROM sessions").fetchone()[0], 0)
+from contextlib import closing

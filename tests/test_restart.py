@@ -1,6 +1,7 @@
 """Offline acceptance tests for the first durable Core commands."""
 
 import json
+from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
@@ -46,10 +47,10 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(task["audit"][0]["event_id"], task["events"][0]["id"])
         self.assertEqual(task["audit"][0]["outcome"], "accepted")
         self.assertEqual(self.cli("show", "1").stdout, result.stdout)
-        with sqlite3.connect(self.state / "charis.sqlite3") as db:
+        with closing(sqlite3.connect(self.state / "charis.sqlite3")) as db:
             for table in ("tasks", "events", "audit"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 1)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
             self.assertNotIn(objective, str(db.execute("SELECT * FROM audit").fetchall()))
 
     def test_failure_before_commit_rolls_back_all_three_records(self):
@@ -82,7 +83,7 @@ with Store(sys.argv[1]) as store:
     def test_newer_schema_is_rejected_without_database_changes(self):
         self.create()
         db_path = self.state / "charis.sqlite3"
-        with sqlite3.connect(db_path) as db:
+        with closing(sqlite3.connect(db_path)) as db:
             db.execute("PRAGMA user_version = 999")
         before = db_path.read_bytes()
         result = self.cli("new", objective="Must not be stored")
@@ -106,7 +107,7 @@ with Store(sys.argv[1]) as store:
     def test_unversioned_nonempty_store_is_not_migrated(self):
         self.state.mkdir(mode=0o700)
         path = self.state / "charis.sqlite3"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             db.execute("CREATE TABLE unrelated (value TEXT)")
         path.chmod(0o600)
         before = path.read_bytes()

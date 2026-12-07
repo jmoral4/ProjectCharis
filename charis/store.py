@@ -1,4 +1,4 @@
-"""Schema 1 embedded Core. Each command exclusively owns the private store.
+"""Durable embedded Core storage. Each command exclusively owns the private store.
 
 No providers, configuration loading, or background work belong in this layer.
 The owner account is trusted; other users must not be able to access the state.
@@ -7,14 +7,19 @@ The owner account is trusted; other users must not be able to access the state.
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
+import json
 import os
 from pathlib import Path
 import sqlite3
 import stat
 
+from .schema import migrate_to_v2
 
-SCHEMA_VERSION = 1
+
+SCHEMA_VERSION = 2
 MAX_OBJECTIVE_BYTES = 64 * 1024
+MAX_DATABASE_BYTES = 256 * 1024 * 1024
+RECOVERY_RESERVE_BYTES = 1024 * 1024
 DATABASE = "charis.sqlite3"
 STATE_FILES = (DATABASE, "core.lock", DATABASE + "-journal", DATABASE + "-wal", DATABASE + "-shm")
 
@@ -99,17 +104,28 @@ class Store:
             self.connection.row_factory = sqlite3.Row
             self.connection.execute("PRAGMA foreign_keys = ON")
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, SCHEMA_VERSION):
+            if version not in (0, 1, SCHEMA_VERSION):
                 raise StoreError(f"Unsupported schema version {version}; this Charis supports version {SCHEMA_VERSION}.")
+            page_size = self.connection.execute("PRAGMA page_size").fetchone()[0]
+            pages = self.connection.execute("PRAGMA page_count").fetchone()[0]
+            if pages * page_size > MAX_DATABASE_BYTES:
+                raise StoreError("Database exceeds the 256 MiB limit; refusing to grow it.")
+            self.connection.execute(f"PRAGMA max_page_count = {MAX_DATABASE_BYTES // page_size}")
             if version == 0:
                 if self.connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
                     raise StoreError("Unversioned nonempty database; refusing to change its schema.")
                 self._initialize_schema()
-            # Detect incomplete/foreign version-1 stores before accepting commands.
+            if version in (0, 1):
+                with self._transaction():
+                    migrate_to_v2(self.connection)
+            # Detect incomplete/foreign stores before accepting commands.
             for table, columns in (
-                ("tasks", "id, objective, state, revision"),
-                ("events", "id, task_id, sequence, origin, kind, content, time"),
-                ("audit", "id, task_id, event_id, operation, outcome, reason_code, time"),
+                ("tasks", "id, session_id, objective, state, revision, active_turn_id, checkpoint_event_id"),
+                ("sessions", "id, owner, history_cursor, provider, model"),
+                ("turns", "id, task_id, number, input, state, remaining_calls, deadline, active_request_id"),
+                ("requests", "id, task_id, turn_id, revision, provider, model, scenario, deadline, status, outcome, context_refs, created_at"),
+                ("events", "id, session_id, task_id, sequence, turn_id, request_id, origin, kind, content, time"),
+                ("audit", "id, task_id, event_id, request_id, operation, outcome, reason_code, time"),
             ):
                 self.connection.execute(f"SELECT {columns} FROM {table} LIMIT 0")
             return self
@@ -186,35 +202,79 @@ class Store:
         _before_commit is an internal test seam, never a CLI/configuration option.
         """
         validate_objective(objective)
-        timestamp = datetime.now(timezone.utc).isoformat()
         with self._transaction():
+            self.check_capacity()
+            session_id = self.connection.execute(
+                "INSERT INTO sessions (owner) VALUES (?)", (str(os.getuid()),),
+            ).lastrowid
             task_id = self.connection.execute(
-                "INSERT INTO tasks (objective, state, revision) VALUES (?, 'ready', 1)",
-                (objective,),
+                "INSERT INTO tasks (session_id, objective, state, revision) VALUES (?, ?, 'ready', 1)",
+                (session_id, objective),
             ).lastrowid
-            event_id = self.connection.execute(
-                """INSERT INTO events (task_id, sequence, origin, kind, content, time)
-                   VALUES (?, 1, 'owner', 'created', ?, ?)""",
-                (task_id, '{"state":"ready","revision":1}', timestamp),
-            ).lastrowid
-            self.connection.execute(
-                """INSERT INTO audit (task_id, event_id, operation, outcome, reason_code, time)
-                   VALUES (?, ?, 'new', 'accepted', 'owner_command', ?)""",
-                (task_id, event_id, timestamp),
-            )
+            self.event(task_id, "created", {"state": "ready", "revision": 1},
+                       origin="owner", operation="new")
             if _before_commit is not None:
                 _before_commit()
         return task_id
 
-    def show(self, task_id):
+    def check_capacity(self):
+        page_size = self.connection.execute("PRAGMA page_size").fetchone()[0]
+        pages = self.connection.execute("PRAGMA page_count").fetchone()[0]
+        free = self.connection.execute("PRAGMA freelist_count").fetchone()[0]
+        # Leave room for recovery and bounded result commits. SQLite also enforces
+        # a hard main-database cap; filesystem/journal disk failures roll back.
+        if (pages - free) * page_size + 4 * MAX_OBJECTIVE_BYTES > MAX_DATABASE_BYTES - RECOVERY_RESERVE_BYTES:
+            raise StoreError("Store capacity exhausted; no new work was dispatched.")
+
+    def task(self, task_id):
         row = self.connection.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if row is None:
             raise StoreError("Assignment not found.")
-        task = dict(row)
+        return dict(row)
+
+    def event(self, task_id, kind, content, *, origin="core", turn_id=None,
+              request_id=None, operation=None, outcome="accepted", reason="owner_command"):
+        """Append ordered history and its metadata-only audit inside a transaction."""
+        if not self.connection.in_transaction:
+            raise RuntimeError("Events require a transaction.")
+        task = self.task(task_id)
+        sequence = self.connection.execute(
+            "UPDATE sessions SET history_cursor = history_cursor + 1 WHERE id = ? RETURNING history_cursor",
+            (task["session_id"],),
+        ).fetchone()[0]
+        event_id = self.connection.execute(
+            """INSERT INTO events (session_id, task_id, sequence, turn_id, request_id, origin, kind, content, time)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (task["session_id"], task_id, sequence, turn_id, request_id, origin, kind,
+             json.dumps(content, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+        ).lastrowid
+        self.audit(task_id, operation or kind, outcome, reason, event_id=event_id, request_id=request_id)
+        return event_id
+
+    def audit(self, task_id, operation, outcome, reason, *, event_id=None, request_id=None):
+        if not self.connection.in_transaction:
+            raise RuntimeError("Audit entries require a transaction.")
+        self.connection.execute(
+            """INSERT INTO audit (task_id, event_id, request_id, operation, outcome, reason_code, time)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (task_id, event_id, request_id, operation, outcome, reason, datetime.now(timezone.utc).isoformat()),
+        )
+
+    def show(self, task_id):
+        task = self.task(task_id)
+        task["session"] = dict(self.connection.execute(
+            "SELECT * FROM sessions WHERE id = ?", (task["session_id"],),
+        ).fetchone())
         task["events"] = [dict(row) for row in self.connection.execute(
             "SELECT * FROM events WHERE task_id = ? ORDER BY sequence", (task_id,),
         )]
         task["audit"] = [dict(row) for row in self.connection.execute(
             "SELECT * FROM audit WHERE task_id = ? ORDER BY id", (task_id,),
+        )]
+        task["turns"] = [dict(row) for row in self.connection.execute(
+            "SELECT * FROM turns WHERE task_id = ? ORDER BY number", (task_id,),
+        )]
+        task["requests"] = [dict(row) for row in self.connection.execute(
+            "SELECT * FROM requests WHERE task_id = ? ORDER BY rowid", (task_id,),
         )]
         return task
