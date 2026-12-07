@@ -14,13 +14,39 @@ Build this from the repository root in a single reviewable change. All commands 
 
 **Implementation status — 7 December 2026:** The first change is committed as `495394c`, and sessions/scripted execution as `152af82`. Milestone 1 step 3 now adds a persistent Core with a private owner-checked Unix socket, CLI clients, concurrent inspection, task-scoped cancellation, detached execution and cursor-based event reads. Offline tests cover second-Core exclusion, client interruption, graceful shutdown, killed-Core recovery without redispatch, deadlines and late results. See [development instructions](../CONTRIBUTING.md#local-core-development). Core is started explicitly with `serve`; Desktop and live inference remain later work. No live model or containment verification is claimed by the scripted tests.
 
-**Milestone 2 status:** Core service is committed as `97a9894`. The next change adds
+**Milestone 2 status:** Core service is committed as `97a9894`; `456b455` adds
 native SwiftUI Desktop, schema-3 durable queues and placements, provisional stream
 events, two scripted providers and a configured loopback Chat Completions adapter.
 Offline Python and native-client exercises cover independent chats, transcript
-reconstruction, cancellation and marker isolation. Local inference remains restricted
-to bundled demo sessions; real-engine and containment checks are unverified. See
+reconstruction, cancellation and marker isolation. Live validation on 7 December
+with Ollama 0.40.18 and Qwen3 4B Q4_K_M now covers streaming, queued follow-ups,
+task-scoped cancellation, killed-Core recovery and explicit resume. It exposed and
+fixed rejection of Ollama's separate reasoning deltas. Local inference remains
+restricted to bundled demo sessions; containment is unverified. See the
+[live report and exact evidence](LOCAL-MODEL-VALIDATION.md) and
 [Desktop development](DESKTOP-DEVELOPMENT.md) for build, use and test instructions.
+
+**Next selected milestone — Relay and manual placement (milestone 3).** The full
+distributed MVP is not complete. Build the following reviewable increments:
+
+1. Add a durable device registry and single-use invitation lifecycle, with expiry,
+   atomic consumption and revocation tests. Define the versioned Relay contract
+   and keep owner commands exclusively on the private Unix socket.
+2. Add separately installable Relay commands, OS credential storage, pinned Core
+   identity and mutual TLS. Exercise wrong fingerprints, expired/reused invitations
+   and reconnect after revocation using disposable local certificates. Remote
+   listening remains off until explicitly configured by the owner.
+3. Connect versioned inventory, heartbeats and request routing to per-chat manual
+   placement. Require fresh readiness and safe loaded-model admission, then test
+   busy devices, disappearing models and disconnect recovery.
+4. Validate synthetic workloads on the actual RTX desktop and laptop. Record
+   installation, model variants, identity and update ownership per machine before
+   claiming the milestone passed. Local transport simulations cannot meet that gate.
+
+Containment evidence and disclosure grants remain required before private use;
+neither successful pairing nor this local model run relaxes the synthetic-only gate.
+Milestone 4 then adds one-level reviewer delegation using the authenticated Relay
+path, with one accepted result and parent continuation across retries.
 
 1. Follow [CONTRIBUTING.md](../CONTRIBUTING.md) for hooks and commit subjects. Use a local virtual environment with no runtime packages. On this Mac, prefer `/opt/homebrew/bin/python3`. It reported Python 3.15.2 and SQLite 3.54.1 and created an in-memory FTS5 table on 6 December. The default system Python was 3.9.6. Record the chosen interpreter in the development instructions.
 2. Create `charis/__init__.py`, `charis/__main__.py`, `charis/store.py`, `tests/__init__.py` and `tests/test_restart.py`. Use `argparse`, `sqlite3`, `unittest` and a temporary state directory. Put the environment outside the checkout or ignore it before creating it.

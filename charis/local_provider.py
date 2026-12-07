@@ -87,7 +87,7 @@ class LocalProvider:
         connection = self.connection(90)
         with self.lock:
             self.connections[request_id] = connection
-        text, size, wire, finished = [], 0, 0, False
+        text, size, reasoning_size, wire, finished = [], 0, 0, 0, False
         response = None
         try:
             if cancel.is_set():
@@ -127,13 +127,24 @@ class LocalProvider:
                 if isinstance(chunk, dict) and chunk.get("model", model) != model:
                     raise ProviderError("Unexpected model variant")
                 choices = chunk.get("choices") if isinstance(chunk, dict) else None
-                if not isinstance(choices, list) or len(choices) != 1 or choices[0].get("index") != 0:
+                if (not isinstance(choices, list) or len(choices) != 1
+                        or not isinstance(choices[0], dict)
+                        or type(choices[0].get("index")) is not int or choices[0]["index"] != 0):
                     raise ProviderError("Unsupported stream choices")
                 choice = choices[0]
                 delta = choice.get("delta", {})
-                if (not isinstance(delta, dict) or set(delta) - {"role", "content", "refusal", "tool_calls", "function_call"}
+                if (not isinstance(delta, dict) or set(delta) - {"role", "content", "reasoning", "refusal", "tool_calls", "function_call"}
                         or delta.get("tool_calls") or delta.get("function_call") or delta.get("refusal")):
                     raise ProviderError("Tools are disabled")
+                # Ollama streams reasoning separately from the user-facing answer.
+                # Validate and bound it, but never emit it or persist it as evidence.
+                reasoning = delta.get("reasoning")
+                if reasoning is not None:
+                    if not isinstance(reasoning, str) or finished:
+                        raise ProviderError("Invalid reasoning")
+                    reasoning_size += len(reasoning.encode("utf-8"))
+                    if reasoning_size > MAX_MESSAGE_BYTES:
+                        raise ProviderError("Reasoning exceeds limit")
                 part = delta.get("content")
                 if part is not None:
                     if not isinstance(part, str) or finished:

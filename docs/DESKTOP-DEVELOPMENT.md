@@ -106,10 +106,16 @@ streaming responses. If streaming is unsupported, inventory marks that capabilit
 unavailable until Core is restarted after the endpoint is fixed. Unknown endpoint
 capabilities are not inferred from inventory alone.
 
+Ollama's separate `reasoning` deltas are type-checked and cumulatively capped at
+64 KiB, then discarded. They never become transcript chunks, saved answers or
+checkpoint evidence. Tool calls and other unknown delta fields remain rejected.
+
 Cancellation closes only that request's connection. Core rejects late results and
 does not stop the shared inference server. Whether the engine stops computing is
-**unverified**; the UI reports connection-only cancellation. Live engine-specific
-validation and OS containment remain unverified in this change.
+**unverified**; the UI reports connection-only cancellation. The
+[live Qwen3/Ollama exercise](LOCAL-MODEL-VALIDATION.md) verifies that cancellation
+does not prevent subsequent work and that Core rejects the cancelled answer.
+OS containment remains unverified.
 
 ### Synthetic-only local inference
 
@@ -166,3 +172,27 @@ or compatibility with every OpenAI-compatible engine. The adapter follows the
 [Chat Completions streaming contract](https://developers.openai.com/api/reference/resources/chat)
 and [model inventory contract](https://developers.openai.com/api/reference/resources/models/methods/list);
 additional engines need their own contract tests.
+
+### Opt-in live validation
+
+Check active inference processes, local-only listener binding and memory first.
+Select an already installed, already loaded model on an idle Ollama engine. The
+runner requires explicit endpoint/model arguments and an idle-engine confirmation;
+it verifies the loaded model and digest via `/api/ps`. It does not load weights,
+start/stop the inference server or use the owner's existing Charis store.
+
+```sh
+.venv/bin/python scripts/validate-local-model.py \
+  --endpoint http://127.0.0.1:11434/v1 \
+  --model qwen3:4b --confirm-idle \
+  --output /tmp/charis-live-evidence.json
+```
+
+Choose a new output path for each run. The JSON records engine/model identity,
+source hashes, checks and synthetic final answers, including failure results.
+The runner creates and removes its own private temporary store and Core process.
+It intentionally kills that Core during a live stream, then verifies explicit
+recovery. It also exercises queued follow-up, cancellation alongside a scripted
+chat, input denials and ordered event reconstruction. Ordinary tests check this
+workflow against a disposable HTTP fixture and never contact real inference.
+Answer quality and containment are separate from the automatic functional result.

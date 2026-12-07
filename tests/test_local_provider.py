@@ -21,6 +21,7 @@ class FixtureServer:
         self.silent_headers = threading.Event()
         self.release_silent = threading.Event()
         self.models = ["fixture-small"]
+        self.loaded = True
         fixture = self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -28,6 +29,10 @@ class FixtureServer:
             def do_GET(self):
                 fixture.requests.append(("GET", self.path, None))
                 data = json.dumps({"data": [{"id": model} for model in fixture.models]}).encode()
+                if self.path == "/api/version":
+                    data = json.dumps({"version": "synthetic-fixture"}).encode()
+                if self.path == "/api/ps":
+                    data = json.dumps({"models": [{"name": "fixture-small", "digest": "synthetic-digest"}] if fixture.loaded else []}).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers(); self.wfile.write(data)
@@ -47,18 +52,36 @@ class FixtureServer:
                 chunks = ["Synthetic ", "local answer."]
                 if fixture.mode == "slow": chunks = ["x"] * 100
                 try:
+                    if fixture.mode.startswith("reasoning"):
+                        reasoning = "REASONING_MUST_NOT_BE_SAVED"
+                        if fixture.mode == "reasoning_invalid": reasoning = {"execute": "no"}
+                        parts = [reasoning]
+                        if fixture.mode in ("reasoning_boundary", "reasoning_oversize"):
+                            parts = ["r" * 32768, "r" * 32768]
+                            if fixture.mode == "reasoning_oversize": parts.append("r")
+                        for part in parts:
+                            payload = {"model": "fixture-small", "choices": [{"index": 0, "delta": {"content": "", "reasoning": part}, "finish_reason": None}]}
+                            self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\n"); self.wfile.flush()
                     for part in chunks:
                         delta = {"content": part}
                         if fixture.mode == "tools": delta["tool_calls"] = [{"function": {"name": "shell"}}]
                         if fixture.mode == "environment": delta["environment"] = {"PRIVATE": "hostile"}
+                        if fixture.mode == "reasoning_tools": delta["tool_calls"] = [{"function": {"name": "shell"}}]
                         model = "unexpected-model" if fixture.mode == "wrong_model" else "fixture-small"
                         payload = {"model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]}
+                        if fixture.mode == "bad_choice": payload["choices"] = [None]
+                        if fixture.mode == "bool_index": payload["choices"][0]["index"] = False
                         self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\n"); self.wfile.flush()
                         if fixture.mode == "slow": time.sleep(0.03)
+                        if fixture.mode == "reasoning_live_validation": time.sleep(0.15)
                     if fixture.mode == "truncated": return
-                    finish = "length" if fixture.mode == "capped" else "stop"
+                    finish = "length" if fixture.mode in ("capped", "reasoning_capped") else "stop"
                     payload = {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}
-                    self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\ndata: [DONE]\n\n"); self.wfile.flush()
+                    self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\n")
+                    if fixture.mode == "reasoning_after_finish":
+                        payload = {"choices": [{"index": 0, "delta": {"reasoning": "late"}, "finish_reason": None}]}
+                        self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\n")
+                    self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     pass
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -89,12 +112,25 @@ class LocalAdapterTests(unittest.TestCase):
         body = self.server.requests[-1][2]
         self.assertEqual(body["tools"], []); self.assertEqual(body["tool_choice"], "none")
     def test_redirect_tools_unknown_fields_and_incomplete_answers_fail(self):
-        for mode in ("redirect", "tools", "environment", "truncated", "capped", "wrong_model", "error", "no_stream"):
+        for mode in ("redirect", "tools", "environment", "truncated", "capped", "wrong_model", "error", "no_stream", "bad_choice", "bool_index"):
             with self.subTest(mode=mode):
                 self.server.mode = mode
                 with self.assertRaises(ProviderError):
                     self.adapter.complete(self.payload, model="fixture-small", cancel=threading.Event(), on_chunk=lambda _: None)
-        self.assertEqual(len(self.server.requests), 8)
+        self.assertEqual(len(self.server.requests), 10)
+    def test_reasoning_is_bounded_and_never_becomes_answer_or_stream(self):
+        for mode in ("reasoning", "reasoning_boundary"):
+            with self.subTest(mode=mode):
+                self.server.mode = mode
+                chunks = []
+                raw = self.adapter.complete(self.payload, model="fixture-small", cancel=threading.Event(), on_chunk=chunks.append)
+                self.assertEqual(validate_answer(raw, "r1", set())["text"], "Synthetic local answer.")
+                self.assertEqual(chunks, ["Synthetic ", "local answer."])
+        for mode in ("reasoning_invalid", "reasoning_oversize", "reasoning_tools", "reasoning_after_finish", "reasoning_capped"):
+            with self.subTest(mode=mode):
+                self.server.mode = mode
+                with self.assertRaises(ProviderError):
+                    self.adapter.complete(self.payload, model="fixture-small", cancel=threading.Event(), on_chunk=lambda _: None)
     def test_only_explicit_loopback_urls_and_safe_credentials(self):
         for endpoint in ("http://localhost:8000/v1", "http://192.0.2.1:8000/v1", "http://127.0.0.1:8000/v1?next=x", "http://user@127.0.0.1:8000/v1", "file:///tmp/v1"):
             with self.subTest(endpoint=endpoint), self.assertRaises(ValueError): LocalProvider(endpoint)
@@ -177,6 +213,7 @@ class LocalAdmissionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(service.core.show(demo)["queue"], [])
                     self.assertFalse(any(method == "POST" for method, _, _ in server.requests))
                     with self.assertRaises(StoreError): service.dispatch("ask", {"task_id": demo, "question": "PRIVATE_PASTED_TEXT"})
+                    server.mode = "reasoning"
                     service.dispatch("run", {"task_id": demo})
                     await asyncio.gather(*(job for job, _ in list(service.jobs.values())))
                     self.assertEqual(service.core.status(demo)["state"], "waiting")
@@ -186,6 +223,7 @@ class LocalAdmissionTests(unittest.IsolatedAsyncioTestCase):
                     inventory = json.dumps(service.dispatch("inventory", {}))
                     self.assertNotIn(server.endpoint, inventory); self.assertNotIn("synthetic-credential", inventory)
                     self.assertNotIn("synthetic-credential", json.dumps(task))
+                    self.assertNotIn("REASONING_MUST_NOT_BE_SAVED", json.dumps(task))
                     self.assertIsNone(service.registry.entries["local-openai"]["loaded"])
                     server.models = []
                     await service.refresh_inventory()
