@@ -17,6 +17,7 @@ the active MVP checkout and its uncommitted containment work.
 | Windows Desktop `1760144` | 144 run; 138 passed, 6 Windows-only skips | Passed |
 | Combined `4f3451b` (`1760144` + MVP `fe8338d`) | 152 run; 146 passed, 6 Windows-only skips | Passed |
 | Parity `5954a86` + MVP `fe8338d` (merge `74e2471`, with the regression tests below) | 158 run; 150 passed, 8 Windows-only skips | Passed |
+| Final Windows `0769aee` + containment MVP `f2c88c3` (merge `22bd62a`, native containment enabled) | 170 run; 162 passed, 8 Windows-only skips | Passed |
 
 The combined revisions are clean local merges. This validation does not merge
 Windows Desktop into the shared `codex/mvp-devel` branch.
@@ -65,6 +66,28 @@ All four passed independently and in the full suite. The Windows-only tests adde
 by the parity revision are skipped on Mac; the native Windows UI and ACL checks
 remain the Windows validation responsibility.
 
+## Final containment integration
+
+Windows tip `0769aee` changes only documentation, its UI smoke runner and a
+disconnect exception in the shared HTTP test fixture. Production code is
+unchanged from `5954a86`.
+
+MVP `f2c88c3` adds host-owned private-workload admission checks, native Mac
+containment probes and Relay cancellation recovery. Its independent shutdown
+fix conflicted with the Windows fix in `Mesh.close()`. The integration preserves
+the Windows implementation: snapshot and clear the listener, close it, abort
+peers, cancel accepted client tasks, then await listener closure. All MVP
+cancellation grace/reconnect changes remain present. The provider merge retains
+both Windows ACL handling and the new host-owned admission checks.
+
+The final full suite ran with `CHARIS_NATIVE_CONTAINMENT_TESTS=1`, so all six
+native Mac worker tests executed rather than being skipped. They cover framed
+input/output bounds, cancellation, timeout cleanup, inherited descriptors and
+guardian setup failure. Relay cancellation/reconnect and both shutdown tests
+also passed. The final native/Core integration repeated all eight native checks
+and the four integration checks successfully. No model engine was used in this
+validation pass.
+
 ## Repeat after shared Core changes
 
 From a worktree containing the intended Windows commit and MVP integration base:
@@ -78,6 +101,9 @@ codesign --verify --deep --strict desktop/dist/Charis.app
 pre-commit run --hook-stage pre-push --all-files
 ```
 
+For the final Mac pass, prepend `CHARIS_NATIVE_CONTAINMENT_TESTS=1` to the Python
+suite command to include the disposable native sandbox probes.
+
 Use the Python runtime described in [contributor setup](../CONTRIBUTING.md).
 The tests create disposable stores and loopback fixtures; they do not require
 or contact an existing inference engine. Windows ACL, locking and UI checks
@@ -85,9 +111,9 @@ must also run on Windows; see [Windows Desktop verification](../desktop/windows/
 
 ## Remaining integration scope
 
-Later Windows revisions and the active MVP agent's uncommitted containment changes
-are outside these results. In particular, new
+Changes after Windows `0769aee` and MVP `f2c88c3` are outside these results. New
 changes to `providers.py`, `service.py` or `mesh.py` require a fresh combined
 revision and regression run. Keep each agent's work on an isolated branch and
 exchange committed revisions before integrating overlapping Core changes.
-These offline checks establish no new live-inference or containment guarantee.
+The sandbox probes do not establish live model quality or authorize private
+inference. The host-owned admission gate remains enforced.
