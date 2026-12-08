@@ -44,7 +44,9 @@ class WindowsDesktopTests(unittest.TestCase):
                  "assert sys.path == search\n"
                  "print(sys.modules['charis'].__file__)\n")
         result = subprocess.run([*isolated, "-c", probe, entry, self.state], check=True, **options)
-        self.assertEqual(Path(result.stdout.strip()), bundle / "charis" / "__init__.py")
+        # The runner may expose TEMP through an 8.3 alias. Match the bootstrap's
+        # canonical bundle root while still requiring this exact package path.
+        self.assertEqual(Path(result.stdout.strip()), bundle.resolve(strict=True) / "charis" / "__init__.py")
         self.assertTrue((self.state / "core.lock").is_file())
 
     def test_detach_complete_and_reopen(self):
