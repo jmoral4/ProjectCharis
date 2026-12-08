@@ -143,7 +143,7 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         reader, writer = await connect(config, context(config, self.vault))
         await send(writer, message("hello", device=response["device"]))
         await read(reader)
-        inventory = message("inventory", revision=1, model="fixture-small", loaded=True, context_tokens=None)
+        inventory = message("inventory", revision=1, model="fixture-small", loaded=True, ready=True, context_tokens=None)
         await send(writer, inventory); await send(writer, inventory)
         with self.assertRaises(asyncio.IncompleteReadError): await read(reader)
         writer.close(); await writer.wait_closed()
@@ -261,7 +261,22 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RelayProtocolTests(unittest.TestCase):
+    def test_v3_distinguishes_cold_readiness_and_rejects_older_inventory(self):
+        inventory = message("inventory", revision=1, model="cpu-fixture", loaded=False, ready=True, context_tokens=8192)
+        self.assertEqual(validate(inventory), inventory)
+        from charis.mesh import Mesh
+        entry = Mesh.entry({"id": "a" * 32, "label": "CPU worker", "model": "cpu-fixture"}, False, 8192, None, True)
+        self.assertTrue(entry["ready"])
+        self.assertFalse(entry["loaded"])
+        self.assertTrue(entry["synthetic_only"])
+        for mutation in ({"v": 2}, {"ready": 1}, {"loaded": None}):
+            with self.assertRaises(StoreError):
+                validate({**inventory, **mutation})
+        inventory.pop("ready")
+        with self.assertRaises(StoreError):
+            validate(inventory)
+
     def test_rejects_owner_commands_addresses_boolean_counters_and_unknown_fields(self):
-        for value in ({"v": 1, "kind": "shutdown"}, message("inventory", revision=True, model="x", loaded=True, context_tokens=None),
+        for value in ({"v": 1, "kind": "shutdown"}, message("inventory", revision=True, model="x", loaded=True, ready=True, context_tokens=None),
                       message("dispatch", request_id="a"*32, model="x", payload="{}", timeout=90, endpoint="http://host/")):
             with self.assertRaises(StoreError): validate(value)

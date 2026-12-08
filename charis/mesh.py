@@ -42,9 +42,9 @@ class Mesh:
                 "device_revoked" if row["state"] == "revoked" else "relay_offline")
 
     @staticmethod
-    def entry(row, loaded, context_tokens, reason):
+    def entry(row, loaded, context_tokens, reason, ready=False):
         return {"provider": "relay:" + row["id"], "label": "Relay", "device": row["id"],
-                "device_label": row["label"], "model": row["model"], "ready": loaded is True,
+                "device_label": row["label"], "model": row["model"], "ready": ready,
                 "loaded": loaded, "capacity": 1, "context_tokens": context_tokens,
                 "streaming": True, "cancellation": "connection_only", "tools": False,
                 "synthetic_only": True, "reason": reason}
@@ -189,7 +189,7 @@ class Mesh:
                     provider = "relay:" + peer.device
                     self.service.registry.relay_seen[provider] = peer.last_inventory
                     self.service.registry.entries[provider] = self.entry({**dict(row), "model": value["model"]},
-                        value["loaded"], value["context_tokens"], None if value["loaded"] else "model_unavailable")
+                        value["loaded"], value["context_tokens"], None if value["ready"] else "model_unavailable", value["ready"])
                     self.service.pump()
                 elif kind == "ping":
                     await send(writer, message("pong"))

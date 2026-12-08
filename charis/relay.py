@@ -46,7 +46,7 @@ async def join(state, invitation, host, label, endpoint, model, vault=None):
     outgoing = validate(message("join", token=invitation["token"], label=label, csr=csr))
     # Validate pin and model shape even before opening the socket.
     validate(message("joined", device="0" * 32, certificate="validation", ca="validation", fingerprint=invitation["fingerprint"]))
-    validate(message("inventory", revision=1, model=model, loaded=False, context_tokens=None))
+    validate(message("inventory", revision=1, model=model, loaded=False, ready=False, context_tokens=None))
     config = {"v": 1, "host": str(ipaddress.ip_address(host)), "port": invitation["port"],
               "core_fingerprint": invitation["fingerprint"], "endpoint": endpoint, "model": model}
     reader, writer = await connect(config, context({}, bootstrap=True))
@@ -84,7 +84,7 @@ class Relay:
             raise StoreError("Invalid Relay configuration")
         ipaddress.ip_address(self.config["host"])
         validate(message("hello", device=self.config["device"]))
-        validate(message("inventory", revision=1, model=self.config["model"], loaded=False, context_tokens=None))
+        validate(message("inventory", revision=1, model=self.config["model"], loaded=False, ready=False, context_tokens=None))
         validate(message("joined", device=self.config["device"], certificate=self.config["certificate"],
                          ca=self.config["ca"], fingerprint=self.config["core_fingerprint"]))
         self.adapter = LocalProvider(self.config["endpoint"])
@@ -129,7 +129,7 @@ class Relay:
             except (OSError, StoreError, ProviderError): loaded, capacity = False, None
             revision += 1
             await send(self.writer, message("inventory", revision=revision, model=self.config["model"],
-                                           loaded=loaded, context_tokens=capacity))
+                                           loaded=loaded, ready=loaded, context_tokens=capacity))
             await send(self.writer, message("ping"))
             await asyncio.sleep(HEARTBEAT_SECONDS)
 
