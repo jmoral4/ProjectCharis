@@ -126,8 +126,11 @@ with read/execute access; its grant is removed and profile deleted on exit.
 The paired digest covers the staged files, policy, adapter and ACL helper
 source, OS build and revision, and a hash of the six selected
 environment values. It excludes system DLL bytes, the surrounding Python
-interpreter and Core. Inventory checks metadata. Each request rehashes
-staged files with write/delete sharing denied through inference. The engine
+interpreter and Core. Inventory checks metadata. Relay holds all staged
+files open without write/delete sharing for the managed session, including
+the wait between verification and delivery. It rehashes them before returning
+the protocol 5 receipt and again before launch. The launcher uses the same
+environment snapshot whose hash passed that final check. The engine
 loads fixed baseline CPU libraries by absolute filename with System32-only
 dependency resolution. It does not enumerate plugins. Changing
 the bound runtime requires fresh validation and pairing. No model-selected
@@ -153,14 +156,22 @@ engine suppress WER UI and heap collection for their processes. This does
 not override administrator dump policy or prove no dump can be written.
 
 This local pairing pin is an operator choice. The digest is unsigned and
-does not attest the host to Core. The current protocol has no per-dispatch
-private disclosure grant or remote attestation. Keep private use disabled.
+does not attest the host to Core. Protocol 5 exercises one-use disclosure
+grants on synthetic tasks only. Keep private use disabled.
 
 ### Disposable loopback validation
 
 After building the archive, run the Windows smoke script with the locally
 validated endpoint. This uses a real TLS Mesh and packaged Relay with a
 disposable Core store. It needs no Mac host or externally shared invite.
+Run one model exercise at a time so that simultaneous CPU inference does
+not consume the 90-second request budget. If multiple OpenSSL installations
+are available, set `CHARIS_OPENSSL` to the absolute path of a trusted
+`openssl.exe` for this shell. The smoke runner uses the real Core command
+handlers in process, an in-memory Core key vault and Windows Credential
+Manager for the packaged Relay. It compares each preview with the bundled
+fixture before approving, checks replay denial and tests cancellation,
+reconnection, reviewer isolation and revocation.
 
 ```powershell
 python scripts/smoke-windows-relay.py --contained $endpoint --model mistral-nemo:contained-cpu --gguf $gguf

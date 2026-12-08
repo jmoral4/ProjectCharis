@@ -1,8 +1,7 @@
 import asyncio
-from contextlib import ExitStack, closing
+from contextlib import ExitStack
 import importlib.util
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -62,25 +61,41 @@ class ValidationSafeguards(unittest.TestCase):
 
 
 class SmokeCleanupTests(unittest.IsolatedAsyncioTestCase):
+    def test_smoke_checks_bundled_followup_and_rejects_ambiguous_material(self):
+        import json
+        from charis.fixtures import SYNTHETIC_FIXTURES
+        from charis.wire import ProtocolError
+        runner = load("smoke-windows-relay")
+        fixture = SYNTHETIC_FIXTURES["containment"]
+        rid = "1" * 32
+        body = dict(v=1, request_id=rid, objective=fixture["objective"], input=fixture["questions"][0],
+                    checkpoint=dict(ref="event-1", text="42", truncated=False))
+        def check(raw):
+            runner.check_material({"payload": raw}, "answer", rid)
+        check(json.dumps(body))
+        for change in ({"v": True}, {"checkpoint": dict(body["checkpoint"], truncated=0)},
+                       {"checkpoint": dict(body["checkpoint"], text="42 extra")}):
+            with self.assertRaises(RuntimeError):
+                check(json.dumps({**body, **change}))
+        with self.assertRaises(ProtocolError):
+            check('{"v":1,' + json.dumps(body)[1:])
+
     async def test_timeout_reaps_process_closes_mesh_and_retires_test_pairing(self):
         runner = load("smoke-windows-relay")
-        with TemporaryDirectory() as temp, closing(sqlite3.connect(":memory:")) as db, ExitStack() as patches:
+        with TemporaryDirectory() as temp, ExitStack() as patches:
             root = Path(temp)
             state = directory(root / "agent")
             server = Mock(returncode=None)
             server.wait = AsyncMock(side_effect=[TimeoutError(), 0])
             mesh = Mock(start=AsyncMock(), close=AsyncMock())
             mesh.devices.side_effect = [[], [{"state": "pending"}], [{"connected": False}]]
-            def synthetic_mesh(service, vault):
-                self.assertIsInstance(vault, runner.MemoryVault)
-                service.registry.entries["relay:fixture"] = {"model": "fixture", "loaded": False,
-                    "roles": ["answer", "main", "reviewer"], "synthetic_only": True, "context_tokens": 0}
-                service.pump()
-                return mesh
+            service = Mock(mesh=mesh, jobs={}, failed=False)
+            service.dispatch.return_value = [{"provider": "relay:fixture", "model": "fixture",
+                "loaded": False, "reason": "model_unavailable", "roles": ["answer", "main", "reviewer"],
+                "synthetic_only": True, "context_tokens": 0}]
             mesh.invite.return_value = {"fingerprint": "fixture"}
-            patches.enter_context(patch.object(runner, "Mesh", side_effect=synthetic_mesh))
+            core = patches.enter_context(patch.object(runner, "CoreService", return_value=service))
             patches.enter_context(patch.object(runner.shutil, "copyfile"))
-            patches.enter_context(patch.object(runner, "initialize"))
             patches.enter_context(patch("builtins.print"))
             vault = patches.enter_context(patch.object(runner, "KeyVault"))
             actions = []
@@ -98,7 +113,9 @@ class SmokeCleanupTests(unittest.IsolatedAsyncioTestCase):
                     communicate=AsyncMock(return_value=(b'{"device":"fixture","fingerprint":"fixture"}', None)))
             patches.enter_context(patch.object(asyncio, "create_subprocess_exec", AsyncMock(side_effect=spawn)))
             with self.assertRaises(TimeoutError):
-                await runner.smoke(root, db, SimpleNamespace(contained=None, port=11434, model="fixture", loaded=False))
+                await runner.smoke(root, None, runner.MemoryVault(),
+                                   SimpleNamespace(contained=None, port=11434, model="fixture", loaded=False))
+            self.assertIsInstance(core.call_args.kwargs["vault"], runner.MemoryVault)
             server.kill.assert_called_once_with()
             self.assertEqual(server.wait.await_count, 2)
             mesh.close.assert_awaited_once()
