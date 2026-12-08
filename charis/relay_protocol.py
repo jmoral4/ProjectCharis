@@ -1,10 +1,10 @@
-"""Relay protocol 2: bounded review envelopes, no owner commands or tools."""
+"""Relay protocol 3: readiness is distinct from resident model weights."""
 import asyncio
 import re
 import struct
 from .wire import ProtocolError, encode, decode, frame
 
-VERSION = 2
+VERSION = 3
 MAX_FRAME = 512 * 1024  # Escaped 64 KiB inference envelope plus transport metadata.
 HEARTBEAT_SECONDS = 5
 STALE_SECONDS = 20
@@ -18,7 +18,7 @@ def validate(value):
     shapes = {
         "join": {"token", "label", "csr"}, "joined": {"device", "certificate", "ca", "fingerprint"},
         "hello": {"device"}, "welcome": {"device"},
-        "inventory": {"revision", "model", "loaded", "context_tokens"},
+        "inventory": {"revision", "model", "loaded", "ready", "context_tokens"},
         "dispatch": {"request_id", "model", "payload", "timeout"},
         "ack": {"request_id"}, "chunk": {"request_id", "sequence", "text"},
         "result": {"request_id", "payload"}, "cancel": {"request_id"},
@@ -45,8 +45,9 @@ def validate(value):
     for field, maximum in (("revision", 2**63 - 1), ("sequence", 4096), ("timeout", 90)):
         if field in value and (type(value[field]) is not int or not 0 < value[field] <= maximum):
             raise ProtocolError("Invalid Relay counter")
-    if "loaded" in value and type(value["loaded"]) is not bool:
-        raise ProtocolError("Invalid loaded state")
+    for field in ("loaded", "ready"):
+        if field in value and type(value[field]) is not bool:
+            raise ProtocolError("Invalid provider readiness")
     if "context_tokens" in value and value["context_tokens"] is not None:
         if type(value["context_tokens"]) is not int or not 0 < value["context_tokens"] <= 2**31:
             raise ProtocolError("Invalid context limit")

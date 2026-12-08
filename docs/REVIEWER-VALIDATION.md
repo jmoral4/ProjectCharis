@@ -1,6 +1,11 @@
 # Reviewer delegation validation
 
-**8 December 2026 — synthetic local validation; Windows RTX gates remain open**
+**8 December 2026 — synthetic local validation**
+
+Subsequent [Mac–Windows LAN validation](WINDOWS-LAN-VALIDATION.md) now covers the
+RTX desktop with a separate Hermes reviewer, including failures, explicit recovery
+and a Windows cancellation fix. The laptop and three-device gates remain open.
+The results below describe the earlier local exercise.
 
 The completed implementation passed **123 offline tests**, **eight native checks**,
 the Desktop/Core integration exercise and a source-matched real-model delegation
@@ -89,9 +94,10 @@ and selected excerpts are rendered as inert text.
 
 ## Remaining validation
 
-Both Windows RTX machines were explicitly deferred by the owner. Windows installation,
-credential/ACL behavior, actual remote model variants, LAN failures, sleep/resume,
-three-device concurrency and the full distributed release exercise remain in the
+Windows desktop installation, selected credential/ACL checks and two-device LAN
+reviewer workflows now have [separate evidence](WINDOWS-LAN-VALIDATION.md). The
+laptop, remaining negative checks, sleep/resume, three-device concurrency and
+the full distributed release exercise remain in the
 [remote smoke/integration checklist](REMOTE-SMOKE-CHECKLIST.md#milestone-4-reviewer-delegation--added-8-december-2026).
 GPU computation stopping immediately on cancellation and destination containment
 remain unverified. Reconnect requires a new explicitly authorized attempt rather

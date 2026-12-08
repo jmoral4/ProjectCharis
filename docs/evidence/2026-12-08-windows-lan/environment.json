@@ -1,0 +1,53 @@
+{
+  "core_runtime_revision": "0ba0238",
+  "core_runtime_source_hashes": "stream.json:source_sha256 (charis entries)",
+  "runner_source_hash_scope": "Each phase records the checkout at invocation, which can be newer than the running Core. Core was not restarted during this exercise.",
+  "windows_initial_source_revision": "0ba0238",
+  "windows_integration_revision": "0bdfefa",
+  "windows_fixed_source_revision": "cf8c140",
+  "windows_original_artifact_sha256": "700397bfab9d4f07bab0802844118853ddf058b09e9afdc33c915ad7f2e2acaf",
+  "windows_fixed_artifact_sha256": "003eb09298a90526534219b4c1f719505afd90894cd6c640e4aad37e54fbab28",
+  "windows": {
+    "os": "Windows 10.0.26300 x64",
+    "gpu": "RTX 4090",
+    "driver": "621.14",
+    "python": "3.12.11",
+    "sqlite": "3.49.1",
+    "openssl": "Git for Windows 3.5.9",
+    "ollama": "0.24.0",
+    "model": "hermes3:8b",
+    "quantization": "Q4_0",
+    "digest": "4f6b83f30b62bc3d0cf9be09266db222805ee815c8fd7d8b38f863f655be78b7",
+    "context_tokens": 8192,
+    "reported_vram_bytes": 6018820096
+  },
+  "mac": {
+    "ollama": "0.40.18",
+    "model": "qwen3:4b",
+    "quantization": "Q4_K_M",
+    "digest": "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
+    "preload_context_tokens": 8192,
+    "observed_context_tokens_after_completions": 262144,
+    "observed_vram_bytes_after_completions": 43498560552
+  },
+  "pairing": {
+    "core_fingerprint": "86a740351942c74ab634df3babcf9f3934aa95ac085da645ea47a9a96502836e",
+    "device": "53aa86ee211546818ad375c5f82b1e05",
+    "client_fingerprint": "257e91071e100a0307603dd7eea52e4e0d3146c0760b17166637aca6b24ad46e",
+    "invitation_transfer": "RSA-3072 OAEP SHA256/MGF1 SHA256 ciphertext, source-restricted temporary LAN endpoint; invitation plaintext never logged"
+  },
+  "windows_inference_port_probe": "Mac TCP connection to Windows dedicated inference port timed out; Windows agent verified loopback bind",
+  "original_windows_reconnect_interval_seconds": 95,
+  "fixed_mac_observed_readiness_seconds": 5.04715754208155,
+  "limitations": [
+    "No RTX laptop or three-device exercise",
+    "No destination containment",
+    "No measured engine compute cancellation",
+    "Live endpoint input isolation not instrumented",
+    "Main-model output-limit failures and mixed answer quality retained"
+  ],
+  "cleanup": {
+    "mac": "Core and encrypted invitation listeners closed, Core socket removed, both Keychain credentials unavailable, exercise Qwen3 allocation unloaded; temporary state removed",
+    "windows": "Agent confirmed Relay exited, Credential Manager identity deleted, pairing config and temporary transfer key removed, test model unloaded, dedicated engine stopped; no test processes/listener remain. Restricted diagnostic logs and ID-only journal retained on Windows."
+  }
+}
