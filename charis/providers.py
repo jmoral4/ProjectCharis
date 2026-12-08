@@ -97,12 +97,14 @@ class ProviderRegistry:
             result.append(row)
         return result
 
-    def resolve(self, provider, model, device, mode, *, role, require_ready=False):
+    def resolve(self, provider, model, device, mode, *, role, require_ready=False, private_check=None):
         entry = next((row for row in self.inventory() if row["provider"] == provider), None)
         if entry is None or entry["model"] != model or device != entry["device"]:
             raise StoreError("Selected model or device is unavailable.")
         if not private_use_allowed(provider) and mode != "synthetic":
-            raise StoreError("Model inference is restricted to bundled demo chats until containment is verified.")
+            if mode != "regular" or private_check is None or provider != "relay:" + device:
+                raise StoreError("Model inference is restricted to bundled demo chats until containment is verified.")
+            private_check()
         if not entry.get("roles") or (require_ready and not entry["ready"]):
             raise PlacementUnavailable("Selected provider is unavailable; refresh inventory before retrying.")
         if role not in entry["roles"]:

@@ -57,6 +57,8 @@ def validate_command(message):
         "review_decision": ({"task_id", "delegation_id", "revision", "decision"}, {"task_id", "delegation_id", "revision", "decision", "provider", "model", "device"}),
     }
     for name, keys in (("trust_host", {"device", "fingerprint", "runtime"}),
+                       ("pin_private", {"device", "fingerprint", "runtime", "host_decision", "report"}),
+                       ("approve_private", {"request_id", "scope"}),
                        ("host_status", {"device"}),
                        ("untrust_host", {"device"}),
                        ("pin_runtime", {"device", "fingerprint", "runtime", "role"}),
@@ -82,7 +84,10 @@ def validate_command(message):
         raise ProtocolError("Invalid request ID.")
     if "fingerprint" in args and (type(args["fingerprint"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", args["fingerprint"])):
         raise ProtocolError("Invalid certificate fingerprint.")
-    for field in ("runtime", "scope"):
+    if "host_decision" in args and (type(args["host_decision"]) is not str
+                                    or not re.fullmatch("[0-9a-f]{32}", args["host_decision"])):
+        raise ProtocolError("Invalid host trust decision")
+    for field in ("runtime", "scope", "report"):
         if field in args and (type(args[field]) is not str or not re.fullmatch("[0-9a-f]{64}", args[field])):
             raise ProtocolError("Invalid disclosure digest")
     if "role" in args and args["role"] not in ("answer", "reviewer"):
@@ -152,13 +157,21 @@ class CoreService:
         if role is None:
             role = ("reviewer" if chat["task"]["parent_task_id"] is not None
                     else "main" if chat["review"]["settings"] is not None else "answer")
-        entry = self.registry.resolve(placement["provider"], placement["model"], placement["device"],
-                                      chat["session"]["mode"], role=role, require_ready=require_ready)
-        if require_ready and placement["provider"].startswith("relay:") and placement["model"] == MANAGED_MODEL:
+        mode = chat["session"]["mode"]
+        managed = (placement["provider"] == "relay:" + placement["device"]
+                   and placement["model"] == MANAGED_MODEL)
+
+        def check_managed():
             peer = self.mesh.peers.get(placement["device"])
             if peer is None:
                 raise PlacementUnavailable("Managed Relay disconnected")
-            self.mesh.disclosures.check(peer, placement, role)
+            self.mesh.disclosures.check(peer, placement, role, mode=mode)
+
+        entry = self.registry.resolve(placement["provider"], placement["model"], placement["device"],
+                                      mode, role=role, require_ready=require_ready,
+                                      private_check=check_managed if managed else None)
+        if require_ready and managed and mode == "synthetic":
+            check_managed()
         return entry
 
     def dispatch(self, command, args):
@@ -180,6 +193,10 @@ class CoreService:
             return self.mesh.disclosures.host_status(**args)
         if command == "untrust_host":
             return self.mesh.untrust_host(**args)
+        if command == "pin_private":
+            return self.mesh.disclosures.pin_private(**args)
+        if command == "approve_private":
+            return self.mesh.disclosures.approve(**args, private=True)
         if command == "pin_runtime":
             return self.mesh.disclosures.pin(**args)
         if command == "disclosure":

@@ -53,6 +53,7 @@ class Peer:
         self.allow_chunks = False
         self.last_inventory = None
         self.runtime = None
+        self.host_decision = None
         self.expected = None
         self.wake = None
         self.sent = self.prepared = False
@@ -223,6 +224,7 @@ class Mesh:
         if self.peers.get(peer.device) is not peer:
             return
         self.peers.pop(peer.device)
+        self.disclosures.private.pop(peer.device, None)
         entry = self.service.registry.entries.get("relay:" + peer.device)
         if entry:
             entry.update(ready=False, loaded=None, roles=[], reason=reason)
@@ -366,7 +368,8 @@ class Mesh:
                     or time.monotonic() - peer.last_inventory > STALE_SECONDS
                     or not entry or not entry["ready"] or entry["model"] != request["model"]
                     or role not in entry["roles"] or request["provider"] != "relay:" + peer.device
-                    or not session or session["mode"] != "synthetic"
+                    or not session or session["mode"] not in ("regular", "synthetic")
+                    or (session["mode"] == "regular" and (not managed or role != "answer"))
                     or any(session[k] != request[k] for k in ("provider", "model", "device"))
                     or self.core.clock() >= request["deadline"] or not self.core._is_active(live)):
                 raise ProviderError("Relay placement changed before send")
@@ -378,7 +381,7 @@ class Mesh:
                 # Committing the one-use grant can block on storage. Never
                 # restore a spent grant if its lifetime ended during commit.
                 current()
-                self.disclosures.check(peer, request, role)
+                self.disclosures.verify_scope(peer, request, item)
             peer.sent = True
 
         peer.pending, peer.pending_role, peer.acked = request["id"], role, False
@@ -388,7 +391,7 @@ class Mesh:
             current()
             fields = dict(request_id=request["id"], model=request["model"])
             if managed:
-                _, peer.wake = self.disclosures.begin(peer, request, role, payload)
+                item, peer.wake = self.disclosures.begin(peer, request, role, payload)
                 await peer.wake.wait()
                 current()
                 fields.update(role=role, runtime=runtime)

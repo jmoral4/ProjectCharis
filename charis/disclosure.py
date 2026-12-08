@@ -1,4 +1,4 @@
-"""Core-only synthetic qualification. No Relay assertion enables private use."""
+"""Core-owned host trust, release admission and one-use disclosure."""
 import asyncio
 import hashlib
 import hmac
@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 
 from .errors import StoreError
+from .release import require_release
 from .wire import encode
 from .windows_contained import MODEL
 
@@ -30,6 +31,7 @@ class Disclosures:
         self.db = mesh.db
         self.hosts = {}
         self.pins = {}
+        self.private = {}
         self.pending = {}
 
     def trust_host(self, device, fingerprint, runtime):
@@ -40,9 +42,11 @@ class Disclosures:
         self.forget_host(device)
         trust = HostTrust(fingerprint, runtime, time.monotonic() + 900, time.time() + 900, secrets.token_hex(16))
         self.hosts[device] = trust
+        peer.host_decision = trust.decision
         return {"synthetic_only": True, "valid_seconds": 900, "host_decision": trust.decision}
 
     def forget_host(self, device):
+        self.private.pop(device, None)
         self.hosts.pop(device, None)
         for role in ("answer", "reviewer"):
             self.pins.pop((device, role), None)
@@ -58,9 +62,18 @@ class Disclosures:
         row = self.mesh.allowed(device)
         trust = self.hosts.get(device)
         if trust and self.trusted(device, row["fingerprint"], trust.runtime):
-            return {"device": device, "synthetic_only": True, "trusted": True,
-                    "fingerprint": trust.fingerprint, "runtime": trust.runtime,
-                    "host_decision": trust.decision, "expires": trust.wall_expires}
+            status = {"device": device, "synthetic_only": True, "trusted": True,
+                      "fingerprint": trust.fingerprint, "runtime": trust.runtime,
+                      "host_decision": trust.decision, "expires": trust.wall_expires}
+            if device in self.private:
+                try:
+                    release = self.check_private(self.mesh.peers.get(device), device, "answer")
+                except StoreError:
+                    self.private.pop(device, None)
+                else:
+                    status.update(synthetic_only=False, private_role="answer", report=release.report,
+                                  private_expires=min(release.expires, trust.wall_expires))
+            return status
         return {"device": device, "synthetic_only": True, "trusted": False}
 
     def pin(self, device, fingerprint, runtime, role):
@@ -71,19 +84,57 @@ class Disclosures:
         if any(item["device"] == device and item["role"] == role
                for item, _ in self.pending.values()):
             raise StoreError("Cancel the current attempt before changing its pin")
+        if role == "answer":
+            self.private.pop(device, None)
         self.pins[device, role] = (fingerprint, runtime, time.monotonic() + 900)
         return {"synthetic_only": True, "valid_seconds": 900}
 
-    def check(self, peer, request, role):
+    def pin_private(self, device, fingerprint, runtime, host_decision, report):
+        release = require_release(runtime, report)
+        peer = self.mesh.peers.get(device)
+        trust = self.trusted(device, fingerprint, runtime)
+        if (not trust or trust.decision != host_decision or not peer
+                or peer.host_decision != host_decision or peer.pending or peer.runtime != runtime):
+            raise StoreError("Private pin requires the current idle trusted Relay")
+        self.pin(device, fingerprint, runtime, "answer")
+        self.private[device] = (peer, trust, release)
+        return {"device": device, "role": "answer", "report": report,
+                "host_decision": host_decision, "expires": min(trust.wall_expires, release.expires)}
+
+    def check_private(self, peer, device, role):
+        binding = self.private.get(device)
+        if role != "answer" or not binding or not peer or binding[0] is not peer:
+            raise StoreError("Missing private answer pin for this connection")
+        _, trust, release = binding
+        if (self.hosts.get(device) is not trust or peer.host_decision != trust.decision
+                or peer.runtime != release.runtime
+                or require_release(peer.runtime, release.report) != release):
+            raise StoreError("Private release or trust changed")
+        return release
+
+    def mode(self, request):
+        row = self.db.execute("""SELECT s.mode FROM sessions s JOIN tasks t ON t.session_id=s.id
+                                 WHERE t.id=?""", (request["task_id"],)).fetchone()
+        if not row or row["mode"] not in ("regular", "synthetic"):
+            raise StoreError("Missing or unknown disclosure mode")
+        return row["mode"]
+
+    def check(self, peer, request, role, *, mode=None):
         device = request["device"]
         pin = self.pins.get((device, role))
         if (not pin or request["model"] != MODEL
                 or not hmac.compare_digest(self.mesh.allowed(device)["fingerprint"], pin[0])
                 or peer.runtime != pin[1] or time.monotonic() >= pin[2]):
-            raise StoreError("Missing, expired or changed synthetic runtime pin")
+            raise StoreError("Missing, expired or changed runtime pin")
         if (self.mesh.peers.get(device) is not peer
                 or not self.trusted(device, pin[0], pin[1])):
             raise StoreError("Missing, expired or changed Relay host trust")
+        if mode is None:
+            mode = self.mode(request)
+        if mode == "regular":
+            self.check_private(peer, device, role)
+        elif mode != "synthetic":
+            raise StoreError("Unknown disclosure mode")
         return pin
 
     def begin(self, peer, request, role, payload):
@@ -92,6 +143,9 @@ class Disclosures:
         item.update(request_id=request["id"], fingerprint=fingerprint, runtime=runtime,
                     host_decision=self.hosts[request["device"]].decision,
                     role=role, synthetic_only=True, payload=payload.decode())
+        if self.mode(request) == "regular":
+            release = self.check_private(peer, request["device"], role)
+            item.update(synthetic_only=False, report=release.report, release_expires=release.expires)
         item["scope"] = hashlib.sha256(encode(item, 512 * 1024)).hexdigest()
         event = asyncio.Event()
         self.pending[request["id"]] = item, event
@@ -106,10 +160,12 @@ class Disclosures:
             raise StoreError(NO_DISCLOSURE)
         return dict(pending[0], state="pending")
 
-    def approve(self, request_id, scope):
+    def approve(self, request_id, scope, *, private=False):
         item, event = self.pending.get(request_id, (None, None))
         if not item or not hmac.compare_digest(scope, item["scope"]):
             raise StoreError("Unknown or changed disclosure")
+        if private == item["synthetic_only"]:
+            raise StoreError("Wrong disclosure approval type")
         if event.is_set():
             # Cancellation, disconnect and Relay errors also set the event.
             approved = self.db.execute("SELECT 1 FROM disclosures WHERE request_id=?", (request_id,)).fetchone()
@@ -118,18 +174,28 @@ class Disclosures:
         request = self.core._request(request_id)
         if not peer or peer.pending != request_id or self.core.clock() >= item["deadline"] or not self.core._is_active(request):
             raise StoreError("Inactive disclosure")
-        self.check(peer, request, item["role"])
+        self.verify_scope(peer, request, item)
         with self.core.store._transaction():
             self.core.store.check_capacity()
             self.db.execute("INSERT INTO disclosures VALUES (?,?,?,?,?,?,'approved')",
                             (request_id, item["fingerprint"], item["runtime"], item["role"], scope, item["deadline"]))
-            self.core.store.audit(item["task_id"], "disclosure", "accepted", "owner_approved", request_id=request_id)
+            self.core.store.audit(item["task_id"], "disclosure", "accepted",
+                                  "private_answer_approved" if private else "owner_approved", request_id=request_id)
         event.set()
         return {"request_id": request_id, "state": "approved"}
 
+    def verify_scope(self, peer, request, item):
+        self.check(peer, request, item["role"])
+        if (self.mode(request) == "synthetic") != item["synthetic_only"]:
+            raise StoreError("Disclosure mode changed")
+        if not item["synthetic_only"]:
+            release = self.check_private(peer, request["device"], item["role"])
+            if release.report != item["report"] or release.expires != item["release_expires"]:
+                raise StoreError("Disclosure evidence changed")
+
     def consume(self, peer, request, role, payload):
         item, event = self.pending[request["id"]]
-        self.check(peer, request, role)
+        self.verify_scope(peer, request, item)
         if (not event.is_set() or payload != item["payload"].encode()
                 or self.hosts[request["device"]].decision != item["host_decision"]):
             raise StoreError("Disclosure changed")
