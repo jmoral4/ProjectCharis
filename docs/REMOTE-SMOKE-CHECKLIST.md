@@ -92,10 +92,10 @@ from answer quality. Do not put invitations, keys or private material in evidenc
 
 The RTX desktop has passed the [two-device LAN exercises](WINDOWS-LAN-VALIDATION.md).
 The laptop and full three-device scenario remain untested. Use [reviewer setup](REVIEWER-DELEGATION.md)
-and rebuild the standalone Relay and update Core for **Relay protocol 4** before
-testing. The dated reports above are historical, not protocol 4 hardware tests.
+and rebuild the standalone Relay and update Core for **Relay protocol 5** before
+testing. The dated reports above are historical, not protocol 5 hardware tests.
 
-- [ ] Pair/update both Windows Relays and verify older Relays (including protocol 3) fail closed.
+- [ ] Pair/update both Windows Relays and verify older Relays (including protocol 4) fail closed.
       Record the new artifact hash, exact main/reviewer models and actual placements.
 - [ ] Check advertised roles. Managed Windows CPU should allow ordinary answers
       and reviewer work but reject structured main in either configuration order:

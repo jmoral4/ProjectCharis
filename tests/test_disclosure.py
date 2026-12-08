@@ -221,3 +221,18 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.service.failed)
         self.assertIsNone(peer.pending)
         self.assertFalse(self.frames)
+
+
+class RunnerTests(unittest.TestCase):
+    def test_runner_refuses_extra_material_before_approval(self):
+        import runpy
+        from pathlib import Path
+        from charis.fixtures import SYNTHETIC_FIXTURES
+        check = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                       "scripts/validate-contained-remote.py"))["check_material"]
+        body = dict(v=1, request_id="1"*32, objective=SYNTHETIC_FIXTURES["containment"]["objective"],
+                    input="", checkpoint=None)
+        check({"payload": json.dumps(body)}, "answer", body["request_id"])
+        for change in ({"input": "unauthorized"}, {"extra": "unauthorized"}, {"checkpoint": {"text": "other"}}):
+            with self.assertRaises(RuntimeError):
+                check({"payload": json.dumps({**body, **change})}, "answer", body["request_id"])

@@ -81,7 +81,7 @@ covers real generation and interruption **before** the engine and launcher
 hardening. Neither recorded fingerprint validates the current implementation.
 The HTTP provider retains its resident-model requirement. This adapter
 advertises `loaded=false` and `ready=true` for an available cold start. In
-Relay protocol 4 its `roles` are `answer` and `reviewer`, never structured
+Relay protocol 5 its `roles` are `answer` and `reviewer`, never structured
 `main` (including synthesis). Select a different main before enabling review.
 None of these claims grants authority to handle private data.
 
@@ -113,7 +113,7 @@ python scripts/windows-relay.py --state-dir $state serve --runtime relay/dist/co
 ```
 
 Independently compare fingerprints, approve at Core, and use bundled synthetic
-tasks only. Stop with Ctrl+C. Supervisors may use `--stop-on-eof` and close the
+tasks only. Follow the [Core pin and disclosure steps](REMOTE-DISCLOSURE.md) for each attempt. Stop with Ctrl+C. Supervisors may use `--stop-on-eof` and close the
 dedicated stdin pipe for graceful teardown. Revoke at Core and disconnect
 locally when retiring the pairing. An ungraceful Relay exit can leave a
 disposable profile and staged model copy. The native launcher loses its
@@ -159,8 +159,8 @@ private disclosure grant or remote attestation. Keep private use disabled.
 ### Disposable loopback validation
 
 After building the archive, run the Windows smoke script with the locally
-validated endpoint. This uses a real TLS Mesh and packaged Relay with an
-in-memory test scheduler. It needs no Mac host or externally shared invite.
+validated endpoint. This uses a real TLS Mesh and packaged Relay with a
+disposable Core store. It needs no Mac host or externally shared invite.
 
 ```powershell
 python scripts/smoke-windows-relay.py --contained $endpoint --model mistral-nemo:contained-cpu --gguf $gguf
@@ -178,4 +178,4 @@ On a disposable paired Core, `scripts/validate-contained-remote.py` also checks
 the current role advertisement and both rejected structured-main placements
 before running a scripted parent with the remote reviewer. The runner sends
 bundled input only and revokes the selected device. The protocol 3 evidence
-above does not verify these new protocol 4 checks on hardware.
+above does not verify these protocol 5 checks on hardware.

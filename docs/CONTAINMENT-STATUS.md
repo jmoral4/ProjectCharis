@@ -80,12 +80,19 @@ this. The old disposable Core needed termination to replace its code; the
 updated Core shut down normally.
 
 The exercise above used Relay protocol 3, which separated readiness from
-resident weights. Current deployments require **Relay protocol 4**, with
+resident weights. Current deployments require **Relay protocol 5**, with
 explicit adapter work roles; upgrade Core and Relay together. Older Relay
 versions fail closed. Owner IPC remains version 2.
 The managed CPU worker reports `ready=true`, `loaded=false` when available for a
 new process. Core derives private eligibility from host-owned adapter policy,
 not writable inventory flags or remote assertions.
+
+## Protocol 5 synthetic qualification
+
+[Remote disclosure](REMOTE-DISCLOSURE.md) describes the one-use owner flow,
+the Mac CLI and Windows Relay boundary, and the remaining evidence gaps.
+A short-lived operator pin permits only synthetic qualification. Core still
+has no approved private runtime or remote attestation.
 
 ## Required before enabling private use
 
@@ -93,7 +100,7 @@ not writable inventory flags or remote assertions.
    policy, OS and launch configuration. Deny missing, stale or failed evidence
    at dispatch. Windows already verifies its local staged binding; Core still
    needs a trusted private-use contract for that binding.
-2. Persist and expose owner disclosure grants for each role and destination.
+2. Extend the synthetic one-use grants to independently reviewed private paths and clients.
    Reassignment and changed material need fresh approval. Pairing and readiness
    must not silently authorize private history.
 3. Register the Mac managed provider and test the complete private dispatch path
