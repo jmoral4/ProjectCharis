@@ -1,0 +1,112 @@
+<Window x:Class="Charis.ReviewWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Review and queue" Width="720" Height="720"
+ MinWidth="520" MinHeight="450" WindowStartupLocation="CenterOwner" Background="#FFFEFC"
+ FontFamily="Segoe UI" FontSize="14" Foreground="#182E30" ShowInTaskbar="False">
+ <Window.Resources>
+  <Style TargetType="TextBlock">
+   <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Heading" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Margin" Value="0,14,0,5"/>
+  </Style>
+  <Style TargetType="TextBox">
+   <Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="AcceptsReturn" Value="True"/>
+   <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+   <Setter Property="MinHeight" Value="60"/>
+   <Setter Property="MaxHeight" Value="155"/>
+   <Setter Property="Padding" Value="7"/>
+   <Setter Property="BorderBrush" Value="#B9CCC5"/>
+  </Style>
+  <Style TargetType="ComboBox">
+   <Setter Property="Padding" Value="7"/>
+   <Setter Property="DisplayMemberPath" Value="Description"/>
+  </Style>
+  <Style TargetType="Button">
+   <Setter Property="Padding" Value="12,7"/>
+   <Setter Property="Margin" Value="0,8,8,0"/>
+   <Setter Property="Cursor" Value="Hand"/>
+  </Style>
+  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="#10695D"/>
+   <Setter Property="Foreground" Value="White"/>
+   <Setter Property="BorderBrush" Value="#10695D"/>
+  </Style>
+  <Style TargetType="TabItem">
+   <Setter Property="Padding" Value="14,8"/>
+  </Style>
+ </Window.Resources>
+ <DockPanel Margin="22">
+  <TextBlock x:Name="ChatTitle" DockPanel.Dock="Top" FontWeight="SemiBold" FontSize="19" TextWrapping="NoWrap"
+             TextTrimming="CharacterEllipsis" Margin="0,0,0,16"/>
+  <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+   <Button DockPanel.Dock="Right" Content="Close" IsCancel="True"/>
+   <TextBlock x:Name="Problem" Foreground="#923C32" VerticalAlignment="Center"/>
+  </DockPanel>
+  <TabControl x:Name="Tabs" BorderBrush="#B9CCC5">
+   <TabItem x:Name="ProposalTab" Header="Current review">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,8,16,14">
+     <StackPanel>
+      <TextBlock x:Name="ReviewStatus" FontSize="17" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Destination" Margin="0,6,0,0"/>
+      <TextBlock x:Name="Budget" Foreground="#42635D" Margin="0,6,0,0"/>
+      <TextBlock Style="{StaticResource Heading}" Text="Proposed criteria"/>
+      <TextBox x:Name="ProposedCriteria" AutomationProperties.Name="Proposed criteria" IsReadOnly="True"/>
+      <TextBlock Style="{StaticResource Heading}" Text="Selected excerpt (untrusted)"/>
+      <TextBox x:Name="ProposedExcerpt" AutomationProperties.Name="Proposed excerpt" IsReadOnly="True" FontFamily="Consolas"/>
+      <TextBlock Style="{StaticResource Heading}" Text="Reviewer instructions"/>
+      <TextBox x:Name="ProposedInstructions" AutomationProperties.Name="Proposed reviewer instructions" IsReadOnly="True"/>
+      <StackPanel x:Name="Evidence">
+       <TextBlock Style="{StaticResource Heading}" Text="Reviewer evidence (untrusted)"/>
+       <TextBox x:Name="Result" AutomationProperties.Name="Reviewer evidence" IsReadOnly="True"/>
+      </StackPanel>
+      <WrapPanel>
+       <Button x:Name="ApproveReview" Content="Approve displayed context" Style="{StaticResource Primary}"/>
+       <Button x:Name="RetryReview" Content="Retry review"/>
+       <Button x:Name="SkipReview" Content="Continue without review"/>
+       <Button x:Name="InspectChild" Content="Inspect child"/>
+      </WrapPanel>
+      <StackPanel x:Name="Reassignment">
+       <TextBlock Style="{StaticResource Heading}" Text="Reassign this review"/>
+       <TextBlock Text="Reassignment stops the existing attempt. Approve the new destination separately before dispatch." Margin="0,0,0,8"/>
+       <ComboBox x:Name="Replacement" AutomationProperties.Name="New reviewer"/>
+       <Button x:Name="ReassignReview" Content="Reassign reviewer" HorizontalAlignment="Left"/>
+      </StackPanel>
+     </StackPanel>
+    </ScrollViewer>
+   </TabItem>
+   <TabItem x:Name="SettingsTab" Header="Reviewer settings">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,8,16,14">
+     <StackPanel>
+      <TextBlock x:Name="Availability" Foreground="#42635D"/>
+      <StackPanel x:Name="SettingsPanel">
+       <TextBlock Style="{StaticResource Heading}" Text="Reviewer model and device"/>
+       <ComboBox x:Name="Reviewer" AutomationProperties.Name="Reviewer model and device"/>
+       <TextBlock Text="Saving grants this reviewer the selected excerpt, matching criteria and reviewer instructions on future turns. A change in criteria requires your approval." Margin="0,8,0,0"/>
+       <TextBlock Style="{StaticResource Heading}" Text="Selected excerpt (untrusted)"/>
+       <TextBox x:Name="Excerpt" AutomationProperties.Name="Selected excerpt" MinHeight="90" FontFamily="Consolas"/>
+       <TextBlock Style="{StaticResource Heading}" Text="Review criteria"/>
+       <TextBox x:Name="Criteria" AutomationProperties.Name="Review criteria"/>
+       <TextBlock Style="{StaticResource Heading}" Text="Main agent instructions"/>
+       <TextBox x:Name="MainInstructions" AutomationProperties.Name="Main agent instructions"/>
+       <TextBlock Style="{StaticResource Heading}" Text="Reviewer instructions"/>
+       <TextBox x:Name="ReviewerInstructions" AutomationProperties.Name="Reviewer instructions"/>
+       <WrapPanel>
+        <Button x:Name="SaveReviewer" Content="Save reviewer and grant" Style="{StaticResource Primary}"/>
+        <Button x:Name="ClearReviewer" Content="Disable reviewer"/>
+       </WrapPanel>
+      </StackPanel>
+     </StackPanel>
+    </ScrollViewer>
+   </TabItem>
+   <TabItem x:Name="QueueTab" Header="Queue">
+    <DockPanel Margin="16">
+     <Button x:Name="RetryQueue" DockPanel.Dock="Bottom" HorizontalAlignment="Left" Content="Retry selected work" IsEnabled="False"/>
+     <TextBox x:Name="QueuedText" DockPanel.Dock="Bottom" AutomationProperties.Name="Queued message" IsReadOnly="True" Margin="0,12,0,0"/>
+     <ListBox x:Name="Queue" AutomationProperties.Name="Queued work" ScrollViewer.HorizontalScrollBarVisibility="Disabled" DisplayMemberPath="Description"/>
+    </DockPanel>
+   </TabItem>
+  </TabControl>
+ </DockPanel>
+</Window>

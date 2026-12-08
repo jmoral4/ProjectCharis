@@ -1,5 +1,16 @@
 .DS_Store
 
+# Local Python development environment
+.venv/
+__pycache__/
+*.py[cod]
+
+# Native Desktop build products
+desktop/.build/
+desktop/.swiftpm/
+desktop/dist/
+relay/dist/
+
 # Local credentials and operator configuration
 .env
 .env.*

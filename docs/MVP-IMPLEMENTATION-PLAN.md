@@ -1,5 +1,11 @@
 # Charis MVP implementation plan
 
+**Containment update — 8 December 2026:** Native CPU confinement now passes on
+macOS and Windows, and the managed Windows adapter passes real Mac–Windows
+synthetic routing, cancellation, queue recovery, review and revocation. Core
+private-use authorization and disclosure grants remain open. See
+[containment readiness and evidence](CONTAINMENT-STATUS.md); private gates stay closed.
+
 **7 December 2026 · Distributed MVP · macOS host first**
 
 The owner can leave a research chat running on the Mac, open a development chat on the RTX desktop and have its main agent delegate a review to the RTX laptop. Closing Desktop leaves both chats running. If the laptop sleeps, the owner can recover the review without losing the research answer or accepting two reviews.
@@ -8,9 +14,70 @@ Build through **milestone 4** of the [product architecture](PROPOSAL-charis-prod
 
 The [project goals](../goals.md) and [architecture blueprint](../README.md) describe the longer-term assistant. The [security review](SECURITY-REVIEW-OpenClaw-Hermes.md) informs the regression tests below.
 
+**Distributed validation update — 8 December 2026:** The Windows RTX desktop now
+passes actual Mac-to-Windows pairing, concurrent inference, reviewer delegation,
+explicit synthesis recovery, skip and revocation. A Windows HTTP cancellation stall
+was fixed and retested (readiness recovery improved from about 95 to 5.05 seconds).
+See the [LAN evidence and remaining gates](WINDOWS-LAN-VALIDATION.md). The laptop,
+three-device release exercise and containment remain open. Older status entries
+below describe their original implementation dates.
+
 ## First change in milestone 1
 
-Build this from the repository root in a single reviewable change. All commands below are targets for the implementation. The repository currently contains design documents and contributor tooling.
+Build this from the repository root in a single reviewable change. All commands below are targets for the implementation. The starting repository contained design documents and contributor tooling.
+
+**Implementation status — 7 December 2026:** The first change is committed as `495394c`, and sessions/scripted execution as `152af82`. Milestone 1 step 3 now adds a persistent Core with a private owner-checked Unix socket, CLI clients, concurrent inspection, task-scoped cancellation, detached execution and cursor-based event reads. Offline tests cover second-Core exclusion, client interruption, graceful shutdown, killed-Core recovery without redispatch, deadlines and late results. See [development instructions](../CONTRIBUTING.md#local-core-development). Core is started explicitly with `serve`; Desktop and live inference remain later work. No live model or containment verification is claimed by the scripted tests.
+
+**Milestone 2 status:** Core service is committed as `97a9894`; `456b455` adds
+native SwiftUI Desktop, schema-3 durable queues and placements, provisional stream
+events, two scripted providers and a configured loopback Chat Completions adapter.
+Offline Python and native-client exercises cover independent chats, transcript
+reconstruction, cancellation and marker isolation. Live validation on 7 December
+with Ollama 0.40.18 and Qwen3 4B Q4_K_M now covers streaming, queued follow-ups,
+task-scoped cancellation, killed-Core recovery and explicit resume. It exposed and
+fixed rejection of Ollama's separate reasoning deltas. Local inference remains
+restricted to bundled demo sessions; containment is unverified. See the
+[live report and exact evidence](LOCAL-MODEL-VALIDATION.md) and
+[Desktop development](DESKTOP-DEVELOPMENT.md) for build, use and test instructions.
+
+**Milestone 3 implementation status — 7 December 2026.** Authenticated Relay pairing,
+revocation, standalone packaging and manual placement are implemented. Local tests
+cover mutual TLS, single-use invitations, approval, stale inventory, deduplication,
+revocation and recovery. Separate Core/Relay processes also passed real Qwen3
+loopback streaming and in-flight revocation with Keychain-backed credentials.
+The Windows RTX desktop and laptop are unavailable; their installation, credential
+storage, LAN and GPU checks remain pending in the
+[remote smoke/integration checklist](REMOTE-SMOKE-CHECKLIST.md). See
+[Relay setup and limitations](RELAY-DEVELOPMENT.md). The full distributed MVP is
+not complete. Track these increments against their actual acceptance gates:
+
+1. Implemented locally: a durable device registry and single-use invitation lifecycle, with expiry,
+   atomic consumption and revocation tests. Define the versioned Relay contract
+   and keep owner commands exclusively on the private Unix socket.
+2. Implemented; Windows validation pending: separately installable Relay commands, OS credential storage, pinned Core
+   identity and mutual TLS. Exercise wrong fingerprints, expired/reused invitations
+   and reconnect after revocation using disposable local certificates. Remote
+   listening remains off until explicitly configured by the owner.
+3. Implemented locally: versioned inventory, heartbeats and request routing connected to per-chat manual
+   placement. Require fresh readiness and safe loaded-model admission, then test
+   busy devices, disappearing models and disconnect recovery.
+4. Pending remote hardware: validate synthetic workloads on the actual RTX desktop and laptop. Record
+   installation, model variants, identity and update ownership per machine before
+   claiming the milestone passed. Local transport simulations cannot meet that gate.
+
+Containment evidence and disclosure grants remain required before private use;
+neither successful pairing nor this local model run relaxes the synthetic-only gate.
+**Milestone 4 implementation status — 8 December 2026.** One-level model-proposed
+reviewer delegation now runs through local providers and authenticated Relays.
+Core stores a scoped disclosure grant, child assignment and shared turn budget;
+changed criteria/reassignment require revision-bound approval. Accepted review and
+one parent continuation commit atomically. Desktop/CLI expose inspection, retry,
+reassignment, skip and parent cancellation. Real Qwen3 main/reviewer calls through
+a packaged local Relay passed completed-review synthesis and truthful skipped-review
+handling. See [reviewer setup](REVIEWER-DELEGATION.md) and
+[validation evidence and failed attempts](REVIEWER-VALIDATION.md).
+Windows RTX and the full three-device release exercise remain pending; the local
+run does not close those gates or establish containment.
 
 1. Follow [CONTRIBUTING.md](../CONTRIBUTING.md) for hooks and commit subjects. Use a local virtual environment with no runtime packages. On this Mac, prefer `/opt/homebrew/bin/python3`. It reported Python 3.15.2 and SQLite 3.54.1 and created an in-memory FTS5 table on 6 December. The default system Python was 3.9.6. Record the chosen interpreter in the development instructions.
 2. Create `charis/__init__.py`, `charis/__main__.py`, `charis/store.py`, `tests/__init__.py` and `tests/test_restart.py`. Use `argparse`, `sqlite3`, `unittest` and a temporary state directory. Put the environment outside the checkout or ignore it before creating it.
@@ -27,6 +94,10 @@ printf '%s\n' 'Compare the three proposals' | "$PY" -m charis --state-dir "$stat
 ```
 
 **Stop the first change here.** A fresh store assigns task 1. The second process must recover it without importing an inference library, starting a service or reading any user configuration. The command examples use synthetic text. Read private objectives, questions and decisions from stdin to keep them out of shell history and process arguments.
+
+The first-change commands above describe the original embedded CLI. In the current
+service build, start `charis --state-dir "$state" serve` in another terminal before
+issuing owner commands against that directory; see the contributor instructions.
 
 ## Components and authority
 
@@ -98,7 +169,7 @@ Add tables and fields as their features land. Keep FTS5 disposable and rebuild i
 
 **Recovery.** Desktop exit or CLI Ctrl-C detaches the viewer. On Core restart, take the exclusive lock, pause abandoned running tasks once, invalidate their requests and advance their revisions. Resume from committed data with new attempt IDs. Test crashes on both sides of each commit.
 
-A parent awaiting a child stays blocked until Core records a result or an owner decision. On connection loss, mark the review interrupted. Within its deadline the owner can wait for the same authenticated Relay to reconnect and return the original attempt. To retry or reassign, atomically invalidate that attempt before creating another. Recheck disclosure permissions for the new destination. To continue without review, close the child and record the gap. Expiry pauses the turn. Parent cancellation invalidates every outstanding child before sending best-effort stop requests. Discard late results even if remote computation continues.
+A parent awaiting a child stays blocked until Core records a result or an owner decision. On connection loss, the current implementation invalidates the attempt and marks the review interrupted. The owner can wait for readiness, then explicitly retry with a new attempt, reassign or continue without review. Returning the original disconnected attempt is not implemented. Reassignment invalidates old work before changing placement and requires a fresh disclosure approval for the new destination. To continue without review, close the child and record the gap. Expiry pauses the turn. Parent cancellation invalidates every outstanding child before sending best-effort stop requests. Discard late results even if remote computation continues.
 
 Deduplicate dispatches at Relay by attempt ID. Report an uncertain outcome after lost execution state. Require explicit retry in that case. Core accepts only the active attempt from the bound device and commits the child result and parent continuation together. A unique delegation ID prevents duplicate continuations. Streaming chunks carry attempt IDs and increasing sequence numbers. Keep partial text provisional, bound the cumulative bytes and replace it with the committed answer on completion.
 
@@ -113,7 +184,7 @@ Core validates one bounded UTF-8 JSON object for each proposed model operation. 
 | Operation | Only additional fields | Core behavior |
 | --- | --- | --- |
 | `delegate` | `role`, `criteria`, `refs` | Allow only the main agent to request the configured reviewer once per turn. Resolve references to approved excerpts from this turn and check the criteria for disclosure too. |
-| `answer` | `text`, `refs` | Validate references against supplied evidence. Commit a child result or return the main answer to the owner. |
+| `answer` | `text`, `refs`; `review_status` when a review result is supplied | Validate references against supplied evidence. Commit a child result or return the main answer to the owner. Final synthesis must cite the review reference and match Core's completed/skipped status. |
 
 A reference identifies a Core-issued excerpt or event supplied to this turn. For the MVP, use owner-selected text pasted into the chat. Reject unknown operations, invented references, cross-session IDs, recursive delegation and model-supplied destinations. Check support for cited claims separately from identifier validity.
 

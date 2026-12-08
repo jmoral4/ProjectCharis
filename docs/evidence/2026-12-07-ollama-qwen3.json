@@ -1,0 +1,77 @@
+{
+  "started_at": "2026-12-07T21:35:44.226439+00:00",
+  "os": "macOS-27.2-arm64-arm-64bit-Mach-O",
+  "python": "3.15.2",
+  "endpoint": "http://127.0.0.1:11434/v1",
+  "checks": {
+    "synthetic_input_gate": "pass",
+    "stream_final_and_queued_followup": "pass",
+    "live_cancel_with_independent_scripted_chat": "pass",
+    "killed_core_recovery_and_explicit_live_resume": "pass",
+    "provider_usable_after_cancel_and_restart": "pass",
+    "event_cursor_reconstruction": "pass"
+  },
+  "answers": [
+    {
+      "request_id": "fd56c9a51df243c3a5f4b1835fc445ce",
+      "task_id": 2,
+      "stream_chunks": 243,
+      "wait_seconds": 12.518,
+      "text": "In a fictional notes app, **SQLite atomic transactions** ensure that all database operations (e.g., adding, editing, or deleting notes) succeed or fail as a single unit. This prevents partial updates and data corruption\u2014critical for reliability when saving notes across systems or during network interruptions. For example, if a user writes a note, SQLite guarantees that either the entire note is saved, or none of its components are modified, maintaining data integrity.\n\nConversely, **Markdown portability** refers to how easily notes stored in Markdown format can be shared or transferred across platforms. Markdown is text-based and universally compatible, allowing notes to be opened on any OS, device, or editor without formatting loss. This makes Markdown ideal for cross-platform use cases, such as sharing notes between mobile apps, desktop editors, or web services.\n\n**Comparison**: SQLite transactions prioritize *data consistency* (ensuring notes are always fully saved or not saved at all), while Markdown prioritizes *format portability* (enabling seamless note sharing across environments). In a practical notes app, this combination could mean using SQLite for atomic writes to the database and exporting notes as Markdown files for easy transfer\u2014balancing reliability with cross-platform usability."
+    },
+    {
+      "request_id": "522ad427a205415998ebe91f4e8a88e8",
+      "task_id": 2,
+      "stream_chunks": 99,
+      "wait_seconds": 4.914,
+      "text": "SQLite atomic transactions better support atomic recovery in a fictional notes app. This is because SQLite ensures all database operations (e.g., saving notes) succeed or fail as a single unit, preventing partial updates and data corruption during failures like network interruptions. Markdown portability, while useful for cross-platform sharing, does not provide transactional guarantees or recovery mechanisms\u2014it only ensures text-based compatibility. Thus, SQLite directly addresses atomic recovery through its transactional consistency, whereas Markdown prioritizes portability without transactional reliability."
+    },
+    {
+      "request_id": "7a46cbec152b478ebcfbc4b620068d4f",
+      "task_id": 4,
+      "stream_chunks": 59,
+      "wait_seconds": 8.156,
+      "text": "- Verify cache expiration time aligns with weather data update frequency (e.g., 15 minutes for current forecasts)  \n- Confirm cache consistency with live API data after refresh  \n- Monitor cache hit rate to ensure >75% efficiency  \n- Test fallback mechanism for API failures using cached data"
+    }
+  ],
+  "result": "pass",
+  "limits": {
+    "containment": "unverified",
+    "engine_compute_cancellation": "unverified",
+    "three_device_release": "unverified",
+    "answer_quality": "requires human review"
+  },
+  "revision": "456b455aa8290335c5edb3342b4d6d519bd36359d55895bedd11e7a373a25538",
+  "source_sha256": {
+    "charis/__init__.py": "538b03493c00f7b11c37b391c89c9ee123cf4fff05b7c479e13b19242eb123eb",
+    "charis/__main__.py": "7a138e48402a83d764a502ad2743bb9cbc312c431fb04d6b30c9bb19e0cb91fe",
+    "charis/client.py": "9eeb853c8beadb9ba7bffcc06d23d91eef00729a83dca243685ded957e77a74e",
+    "charis/core.py": "515cf574bf041fd9021988be84e01f98aef51664b769c974b87992d06d2324b1",
+    "charis/ipc.py": "af86b9e82819a9d8c5347b0b0e0b72a4191cea82c93f472d11e774b382f7e8b6",
+    "charis/local_provider.py": "261bbbd4024c1a49daa28dd691479f7303f33a3cfee289a83b71035c9297b5cf",
+    "charis/provider.py": "5c0cc78e6256a85d6c2813c10fb09f091cb45522e33f599c106a0c20b1338a2a",
+    "charis/providers.py": "a621d146801f0b3c7af7a6ee18f142c40ae50041d6f25db31cf0134b0127f039",
+    "charis/schema.py": "31b7ee5117cc46ef5d532059827cd3af09875a652efa0bf62b8dbefb1db7ba27",
+    "charis/service.py": "63752dd01849b9a8ac877457fa14019f220d451db5b83f4d058039b00f9cc7b1",
+    "charis/store.py": "3c3f396c987bd3c8b473bafdebf824e503001fd44e2db7b77651aeb085fdd9cf",
+    "scripts/validate-local-model.py": "1f76249932d07acba5286c5d83205299983b7823e06de1185949cf14aae9136f"
+  },
+  "engine": {
+    "engine": "Ollama",
+    "version": "0.40.18",
+    "model": "qwen3:4b",
+    "digest": "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
+    "details": {
+      "parent_model": "",
+      "format": "gguf",
+      "family": "qwen3",
+      "families": [
+        "qwen3"
+      ],
+      "parameter_size": "4.0B",
+      "quantization_level": "Q4_K_M"
+    },
+    "size_vram": 43498560552
+  },
+  "finished_at": "2026-12-07T21:36:27.795540+00:00"
+}

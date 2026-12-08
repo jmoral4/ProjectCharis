@@ -1,0 +1,148 @@
+{
+  "started_at": "2026-12-08T15:36:52.597469+00:00",
+  "os": "macOS-27.2-arm64-arm-64bit-Mach-O",
+  "checks": {},
+  "explicit_approvals": [],
+  "result": "fail",
+  "windows_rtx": "unverified",
+  "containment": "unverified",
+  "engine_compute_cancellation": "unverified",
+  "cross_chat_input_isolation": "offline captured-input tests; live endpoint not instrumented",
+  "base_revision": "176173358895671d7f41a66406b14ad5ca718ba8753a4238b5f86b70e9b9969e",
+  "source_sha256": [
+    {
+      "path": "charis/__init__.py",
+      "sha256": "538b03493c00f7b11c37b391c89c9ee123cf4fff05b7c479e13b19242eb123eb"
+    },
+    {
+      "path": "charis/__main__.py",
+      "sha256": "208f7904e1459ad6444c2e01d1c0ccd9deaaff5b194ecc956e1ebe3dd8e8fd43"
+    },
+    {
+      "path": "charis/certificates.py",
+      "sha256": "919dcb3b359fed27b1d30a48e634a33af6c61554dfb85c06daec6b7ec0bf55d8"
+    },
+    {
+      "path": "charis/client.py",
+      "sha256": "9eeb853c8beadb9ba7bffcc06d23d91eef00729a83dca243685ded957e77a74e"
+    },
+    {
+      "path": "charis/core.py",
+      "sha256": "060e48ee1fd903a76ab08d7d9a14efa6c679be2f061ed405d62928400ba5d078"
+    },
+    {
+      "path": "charis/errors.py",
+      "sha256": "4131fa047ceb04cd4d87230386bd4865a0a1093357fc67644c83fcfe09350c01"
+    },
+    {
+      "path": "charis/ipc.py",
+      "sha256": "45a09bb396b79bb1b5ec7ab21b5fd25d105320f65916ab990fbc76753daa0ea5"
+    },
+    {
+      "path": "charis/keyvault.py",
+      "sha256": "05176d0981b4f3021e8397991baaea18f1f5ebf69860c17efee9574e4c85d6ba"
+    },
+    {
+      "path": "charis/local_provider.py",
+      "sha256": "cde82bedfe843aa831079889ceb391fa5093659a4ec26f72c6b4efe6ce96d541"
+    },
+    {
+      "path": "charis/mesh.py",
+      "sha256": "674cac17bf3b04116dbf57fdeaeb73500561def52d42cc9a099fc8edfa8b0d60"
+    },
+    {
+      "path": "charis/provider.py",
+      "sha256": "127dc21291dd5d342d52f5c03d9100f3956f2f8891cfd4f50e5b50a07b72fafc"
+    },
+    {
+      "path": "charis/providers.py",
+      "sha256": "dc88e344d7a66b94ba74c3e9b15528bc61b72b1acb726c9607bc7f61b5ef8eb5"
+    },
+    {
+      "path": "charis/relay.py",
+      "sha256": "5090d9c9d12a2f389f5ac2a95d77787f3977bb7bcf38eb72fef1a0c7e6b65598"
+    },
+    {
+      "path": "charis/relay_files.py",
+      "sha256": "0323e52d9dcb1535084e787ade3747a6affd492ed9adacb6ee6a4a5f362c3710"
+    },
+    {
+      "path": "charis/relay_protocol.py",
+      "sha256": "52af08ccbf6b8d2177b1f57556199d3f3cda34f9dcb1b77a312139e887c669a3"
+    },
+    {
+      "path": "charis/reviews.py",
+      "sha256": "c0982f3027a76a64cf52c787c08cc94b2f9aecde42c79b734ae0045d321c2063"
+    },
+    {
+      "path": "charis/schema.py",
+      "sha256": "1d964c709fa6b590489d20db4864aec0b22ac117998ea48aca12cd09a1aadfd7"
+    },
+    {
+      "path": "charis/service.py",
+      "sha256": "a7682c1eef18d6281965d447ea27019fcd79d3634c2b0bfd91ba73ee51cc5717"
+    },
+    {
+      "path": "charis/store.py",
+      "sha256": "38a9188580bf971a6117a9188684fe565898fe554ac43d168513c07aaf1cecac"
+    },
+    {
+      "path": "charis/windows_security.py",
+      "sha256": "a347951308e67a3bb7ef21bfe47234c6fdaf001a26ea7db7405e1d74fbe7d5fb"
+    },
+    {
+      "path": "charis/wire.py",
+      "sha256": "7752167cf60255de8bcfbbbb268251dfe15f7f94fddbd52ce38bdebe65be531a"
+    },
+    {
+      "path": "scripts/validate-delegation.py",
+      "sha256": "2c562e91a667ef93ce11045e76f1a93152dfde7bf1fe23203d677a0eda614902"
+    }
+  ],
+  "engine": {
+    "engine": "Ollama",
+    "version": "0.40.18",
+    "model": "qwen3:4b",
+    "digest": "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
+    "details": {
+      "parent_model": "",
+      "format": "gguf",
+      "family": "qwen3",
+      "families": [
+        "qwen3"
+      ],
+      "parameter_size": "4.0B",
+      "quantization_level": "Q4_K_M"
+    },
+    "size_vram": 43498560552
+  },
+  "relay_artifact_sha256": "508d9bc3f1e9db2cf2e2b8d7a4215ec8a22ed56ea4bb19b7e2b6f5403357de98",
+  "task_states": [
+    {
+      "id": 1,
+      "session_id": 1,
+      "state": "blocked",
+      "revision": 3,
+      "active_turn_id": 1,
+      "checkpoint_event_id": null,
+      "parent_task_id": null,
+      "parent_turn_id": null,
+      "remaining_calls": 10,
+      "deadline": 1796744513.038187,
+      "active_request_id": null,
+      "history_cursor": 8,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "device": "local",
+      "title": "Synthetic exercise: ask the configured reviewer to inspect the supplied cache pa",
+      "mode": "synthetic",
+      "queued_count": 0,
+      "lifecycle_state": "blocked"
+    }
+  ],
+  "failure": {
+    "type": "RuntimeError",
+    "reason": "Reviewer request interrupted"
+  },
+  "finished_at": "2026-12-08T15:37:19.322778+00:00"
+}

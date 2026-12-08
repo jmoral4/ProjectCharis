@@ -1,0 +1,84 @@
+# Containment and private-workload readiness
+
+**8 December 2026 — private workloads remain disabled.** The remaining blocker
+is trusted Core integration and owner disclosure authorization. A passed report,
+paired device or `ready=true` inventory cannot grant private access.
+
+| Path | Verified | Private use |
+| --- | --- | --- |
+| macOS native CPU engine | Deny-by-default sandbox, private pipes, Keychain/file/network/descendant denials, bounded IO, real inference and lifecycle cleanup | Experimental launcher; no Core provider registered |
+| Windows managed CPU Relay | Capability-free AppContainer, one-process job, staged-runtime digest checks and write/delete locks, pipe-only EOS-aware engine, actual Mac–Windows routing | Bundled synthetic sessions only |
+| Existing loopback HTTP | Existing synthetic adapter and transport tests | Containment unverified |
+| GPU engines and RTX laptop | Not exercised here | Unverified |
+
+Details: [Mac reproduction](MACOS-CONTAINMENT.md),
+[Windows adapter and reproduction](WINDOWS-CONTAINMENT.md).
+
+## Actual Mac–Windows exercise
+
+The owner approved a disposable pairing test. Its one-use invitation was
+encrypted to the Windows test key and served only to that host. Both sides used
+fresh identities, not an existing private workspace.
+
+All six [LAN checks](evidence/2026-12-08-containment/windows-lan.json) passed:
+
+- Regular/private admission and arbitrary demo text were denied.
+- The real contained Windows model answered the bundled marker with `42`.
+- Cancelling the selected turn let another previously queued chat finish after
+  reconnection. Cancel-to-next-answer was 17.437 seconds, including reconnect,
+  binding verification, cold loading and generation.
+- A real remote reviewer found the missing cache-expiry check and cited its
+  supplied excerpt. The parent in this phase was scripted. No raw operation JSON
+  appeared in provisional transcript chunks.
+- Revocation during generation invalidated the attempt and denied reconnects.
+
+Windows confirmed eight unique terminal attempt IDs across the original and
+fixed runs. Temporary Relay/Core identities, OS credentials, profiles, staged
+runtime, state and listeners were removed. No engine/supervisor remained.
+Existing inference services were not stopped or reconfigured.
+
+Final verification ran 161 Python tests with native macOS checks enabled:
+158 passed and three Windows-only ACL/locking tests were skipped on the Mac.
+The Windows agent separately passed 24 focused adapter tests and 13 containment
+probes. Desktop passed eight native checks plus Core integration (reconnect,
+concurrent streams and scoped cancellation). The Mac full containment run
+passed 15 probes; the final guardian also has setup-failure and high-descriptor
+regressions. Secret-scanning hooks run on the commits and push.
+
+## Failures fixed during validation
+
+The first cancellation failed an unrelated admitted queue item during Relay
+reconnection, without charging it a call. The
+[original records](evidence/2026-12-08-containment/queue-before-fix.json) are saved.
+Core now holds undispatched work for up to 20 seconds during its own cancellation
+teardown. Fresh inventory, revocation or expiry ends the hold. This never replays
+the cancelled attempt, admits new work while unavailable, changes destination or
+survives Core restart. Reconnect and expiry have regression coverage.
+
+Connected shutdown also exposed an asyncio ordering bug: waiting for server
+closure before aborting active peers could hang indefinitely. Core now closes
+peer transports/tasks before awaiting server closure. A live-peer test covers
+this. The old disposable Core needed termination to replace its code; the
+updated Core shut down normally.
+
+Relay protocol **3** separates readiness from resident weights. Upgrade Core and
+Relay together; older Relay versions fail closed. Owner IPC remains version 2.
+The managed CPU worker reports `ready=true`, `loaded=false` when available for a
+new process. Core derives private eligibility from host-owned adapter policy,
+not writable inventory flags or remote assertions.
+
+## Required before enabling private use
+
+1. Bind Core authorization to the exact tested destination, runtime, model,
+   policy, OS and launch configuration. Deny missing, stale or failed evidence
+   at dispatch. Windows already verifies its local staged binding; Core still
+   needs a trusted private-use contract for that binding.
+2. Persist and expose owner disclosure grants for each role and destination.
+   Reassignment and changed material need fresh approval. Pairing and readiness
+   must not silently authorize private history.
+3. Register the Mac managed provider and test the complete private dispatch path
+   with synthetic canaries, including restart, grant changes, stale evidence,
+   revocation and late replies. Keep all unverified paths synthetic only.
+
+GPU containment, the second Windows host and the full three-device release
+exercise remain separate open acceptance gates.

@@ -1,0 +1,72 @@
+name: Offline Core tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Run standard-library-only offline tests
+        env:
+          PYTHONWARNINGS: error::ResourceWarning
+        run: python -m unittest discover -s tests -v
+
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Build native client and checks
+        run: swift build --build-system native --package-path desktop --jobs 2
+      - name: Exercise native client against temporary Core
+        run: python scripts/test-desktop.py
+      - name: Package local app
+        run: sh scripts/build-desktop.sh
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Use Git for Windows OpenSSL
+        shell: pwsh
+        run: '"$env:ProgramFiles\Git\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append'
+      - name: Run Windows Core and Relay offline checks
+        env:
+          PYTHONWARNINGS: error::ResourceWarning
+        # Unix owner-socket tests remain in the macOS/Linux jobs above.
+        run: >-
+          python -m unittest
+          tests.test_windows_desktop tests.test_windows_relay_state
+          tests.test_windows_launcher tests.test_windows_contained_provider
+          tests.test_windows_containment tests.test_relay_packaging
+          tests.test_provider tests.test_provider_cancellation
+          tests.test_certificate_stdin tests.test_store_crash -v
+      - name: Build native Windows Desktop
+        run: dotnet build desktop/windows/Charis.csproj --configuration Release

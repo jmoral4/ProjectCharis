@@ -1,0 +1,201 @@
+{
+  "started_at": "2026-12-08T15:40:21.265370+00:00",
+  "os": "macOS-27.2-arm64-arm-64bit-Mach-O",
+  "checks": {},
+  "explicit_approvals": [],
+  "result": "fail",
+  "windows_rtx": "unverified",
+  "containment": "unverified",
+  "engine_compute_cancellation": "unverified",
+  "cross_chat_input_isolation": "offline captured-input tests; live endpoint not instrumented",
+  "base_revision": "176173358895671d7f41a66406b14ad5ca718ba8753a4238b5f86b70e9b9969e",
+  "source_sha256": [
+    {
+      "path": "charis/__init__.py",
+      "sha256": "538b03493c00f7b11c37b391c89c9ee123cf4fff05b7c479e13b19242eb123eb"
+    },
+    {
+      "path": "charis/__main__.py",
+      "sha256": "208f7904e1459ad6444c2e01d1c0ccd9deaaff5b194ecc956e1ebe3dd8e8fd43"
+    },
+    {
+      "path": "charis/certificates.py",
+      "sha256": "919dcb3b359fed27b1d30a48e634a33af6c61554dfb85c06daec6b7ec0bf55d8"
+    },
+    {
+      "path": "charis/client.py",
+      "sha256": "9eeb853c8beadb9ba7bffcc06d23d91eef00729a83dca243685ded957e77a74e"
+    },
+    {
+      "path": "charis/core.py",
+      "sha256": "c8c9292ef294c6a695ffb0fc66f14b3b6294f0a7897a80e6effcd8c1ea827a6e"
+    },
+    {
+      "path": "charis/errors.py",
+      "sha256": "4131fa047ceb04cd4d87230386bd4865a0a1093357fc67644c83fcfe09350c01"
+    },
+    {
+      "path": "charis/ipc.py",
+      "sha256": "45a09bb396b79bb1b5ec7ab21b5fd25d105320f65916ab990fbc76753daa0ea5"
+    },
+    {
+      "path": "charis/keyvault.py",
+      "sha256": "05176d0981b4f3021e8397991baaea18f1f5ebf69860c17efee9574e4c85d6ba"
+    },
+    {
+      "path": "charis/local_provider.py",
+      "sha256": "d29d34ea045673e6a72358a80be139b8a7b16bc1a43a54fae3d85ca7b180b474"
+    },
+    {
+      "path": "charis/mesh.py",
+      "sha256": "c3c376d651c3bb411625af5634dc5c82e709ce8cb30bd075f9d783d57b362ad6"
+    },
+    {
+      "path": "charis/provider.py",
+      "sha256": "5218fddd5c2629f790f3c2bc8f568b3f0c7e7261fec52f8465d841040fb8520b"
+    },
+    {
+      "path": "charis/providers.py",
+      "sha256": "dc88e344d7a66b94ba74c3e9b15528bc61b72b1acb726c9607bc7f61b5ef8eb5"
+    },
+    {
+      "path": "charis/relay.py",
+      "sha256": "704c4aea3eeca79353622f3aef7a843ffbb53f27d1a70ad411b8c7dacdbd6ea5"
+    },
+    {
+      "path": "charis/relay_files.py",
+      "sha256": "0323e52d9dcb1535084e787ade3747a6affd492ed9adacb6ee6a4a5f362c3710"
+    },
+    {
+      "path": "charis/relay_protocol.py",
+      "sha256": "cc637ad7ca024bfc0ac72fc39b022d2a7680242e09dc8225f4e17ad3a6da02a9"
+    },
+    {
+      "path": "charis/reviews.py",
+      "sha256": "c0982f3027a76a64cf52c787c08cc94b2f9aecde42c79b734ae0045d321c2063"
+    },
+    {
+      "path": "charis/schema.py",
+      "sha256": "1d964c709fa6b590489d20db4864aec0b22ac117998ea48aca12cd09a1aadfd7"
+    },
+    {
+      "path": "charis/service.py",
+      "sha256": "f95175c7c9f85ebdcdc739be1762c04d3ef922110b33de323d5e4e5ee01b06e7"
+    },
+    {
+      "path": "charis/store.py",
+      "sha256": "38a9188580bf971a6117a9188684fe565898fe554ac43d168513c07aaf1cecac"
+    },
+    {
+      "path": "charis/windows_security.py",
+      "sha256": "a347951308e67a3bb7ef21bfe47234c6fdaf001a26ea7db7405e1d74fbe7d5fb"
+    },
+    {
+      "path": "charis/wire.py",
+      "sha256": "7752167cf60255de8bcfbbbb268251dfe15f7f94fddbd52ce38bdebe65be531a"
+    },
+    {
+      "path": "scripts/validate-delegation.py",
+      "sha256": "4cc496201421f8fcf205bdbf2ac707f92df9899801b3b696239bcfae784194d2"
+    }
+  ],
+  "engine": {
+    "engine": "Ollama",
+    "version": "0.40.18",
+    "model": "qwen3:4b",
+    "digest": "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
+    "details": {
+      "parent_model": "",
+      "format": "gguf",
+      "family": "qwen3",
+      "families": [
+        "qwen3"
+      ],
+      "parameter_size": "4.0B",
+      "quantization_level": "Q4_K_M"
+    },
+    "size_vram": 43498560552
+  },
+  "relay_artifact_sha256": "d92d74c4cd9fe8c4d1ad267f5651afca01ac71ec9a3be2487a1792b4b84912c4",
+  "task_states": [
+    {
+      "id": 1,
+      "session_id": 1,
+      "state": "paused",
+      "revision": 6,
+      "active_turn_id": 1,
+      "checkpoint_event_id": null,
+      "parent_task_id": null,
+      "parent_turn_id": null,
+      "remaining_calls": 9,
+      "deadline": 1796744721.703692,
+      "active_request_id": null,
+      "history_cursor": 12,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "device": "local",
+      "title": "Synthetic exercise: ask the configured reviewer to inspect the supplied cache pa",
+      "mode": "synthetic",
+      "queued_count": 0,
+      "lifecycle_state": "paused"
+    }
+  ],
+  "attempts": [
+    {
+      "id": "0027b28bf3ef491896b20c7218c91c86",
+      "task_id": 1,
+      "turn_id": 1,
+      "revision": 2,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "scenario": "answer",
+      "deadline": 1796744511.703692,
+      "status": "accepted",
+      "outcome": "delegated",
+      "context_refs": "[\"excerpt-1\"]",
+      "created_at": 1796744421.703692,
+      "device": "local",
+      "stream_sequence": 0,
+      "stream_bytes": 0
+    },
+    {
+      "id": "c97f7c39ccfc4390b21b9aea41a42699",
+      "task_id": 1,
+      "turn_id": 1,
+      "revision": 5,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "scenario": "answer",
+      "deadline": 1796744551.540162,
+      "status": "rejected",
+      "outcome": "invalid_reply",
+      "context_refs": "[\"excerpt-1\", \"review-a912218307954ce6a814972cd48f3c56\"]",
+      "created_at": 1796744461.540162,
+      "device": "local",
+      "stream_sequence": 0,
+      "stream_bytes": 0
+    },
+    {
+      "id": "dfa23f4d1d5c422d936f97170f27a8fa",
+      "task_id": 2,
+      "turn_id": 2,
+      "revision": 2,
+      "provider": "relay:416eb757d3874a579a3410dab67f9342",
+      "model": "qwen3:4b",
+      "scenario": "answer",
+      "deadline": 1796744525.0221598,
+      "status": "accepted",
+      "outcome": "answered",
+      "context_refs": "[\"excerpt-1\"]",
+      "created_at": 1796744435.0221598,
+      "device": "416eb757d3874a579a3410dab67f9342",
+      "stream_sequence": 0,
+      "stream_bytes": 0
+    }
+  ],
+  "failure": {
+    "type": "RuntimeError",
+    "reason": "Main model request paused"
+  },
+  "finished_at": "2026-12-08T15:41:23.729064+00:00"
+}

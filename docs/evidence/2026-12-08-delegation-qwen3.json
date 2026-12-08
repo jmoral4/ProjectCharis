@@ -1,0 +1,299 @@
+{
+  "started_at": "2026-12-08T15:43:55.711218+00:00",
+  "os": "macOS-27.2-arm64-arm-64bit-Mach-O",
+  "checks": {
+    "model_initiated_review_and_attributed_continuation": "pass",
+    "live_skip_and_independent_scripted_chat": "pass"
+  },
+  "explicit_approvals": [],
+  "result": "pass",
+  "windows_rtx": "unverified",
+  "containment": "unverified",
+  "engine_compute_cancellation": "unverified",
+  "cross_chat_input_isolation": "offline captured-input tests; live endpoint not instrumented",
+  "base_revision": "176173358895671d7f41a66406b14ad5ca718ba8753a4238b5f86b70e9b9969e",
+  "source_sha256": [
+    {
+      "path": "charis/__init__.py",
+      "sha256": "538b03493c00f7b11c37b391c89c9ee123cf4fff05b7c479e13b19242eb123eb"
+    },
+    {
+      "path": "charis/__main__.py",
+      "sha256": "c610a3e61b47fe656e6b957617587c5cb120baf80c7ce29643128ce2aa201488"
+    },
+    {
+      "path": "charis/certificates.py",
+      "sha256": "919dcb3b359fed27b1d30a48e634a33af6c61554dfb85c06daec6b7ec0bf55d8"
+    },
+    {
+      "path": "charis/client.py",
+      "sha256": "9eeb853c8beadb9ba7bffcc06d23d91eef00729a83dca243685ded957e77a74e"
+    },
+    {
+      "path": "charis/core.py",
+      "sha256": "c8c9292ef294c6a695ffb0fc66f14b3b6294f0a7897a80e6effcd8c1ea827a6e"
+    },
+    {
+      "path": "charis/errors.py",
+      "sha256": "4131fa047ceb04cd4d87230386bd4865a0a1093357fc67644c83fcfe09350c01"
+    },
+    {
+      "path": "charis/ipc.py",
+      "sha256": "45a09bb396b79bb1b5ec7ab21b5fd25d105320f65916ab990fbc76753daa0ea5"
+    },
+    {
+      "path": "charis/keyvault.py",
+      "sha256": "05176d0981b4f3021e8397991baaea18f1f5ebf69860c17efee9574e4c85d6ba"
+    },
+    {
+      "path": "charis/local_provider.py",
+      "sha256": "b2da8b0090c91aed70486173610eed6e5f2f92aac22964e7550ed3eeee0481e9"
+    },
+    {
+      "path": "charis/mesh.py",
+      "sha256": "c3c376d651c3bb411625af5634dc5c82e709ce8cb30bd075f9d783d57b362ad6"
+    },
+    {
+      "path": "charis/provider.py",
+      "sha256": "5218fddd5c2629f790f3c2bc8f568b3f0c7e7261fec52f8465d841040fb8520b"
+    },
+    {
+      "path": "charis/providers.py",
+      "sha256": "dc88e344d7a66b94ba74c3e9b15528bc61b72b1acb726c9607bc7f61b5ef8eb5"
+    },
+    {
+      "path": "charis/relay.py",
+      "sha256": "704c4aea3eeca79353622f3aef7a843ffbb53f27d1a70ad411b8c7dacdbd6ea5"
+    },
+    {
+      "path": "charis/relay_files.py",
+      "sha256": "0323e52d9dcb1535084e787ade3747a6affd492ed9adacb6ee6a4a5f362c3710"
+    },
+    {
+      "path": "charis/relay_protocol.py",
+      "sha256": "cc637ad7ca024bfc0ac72fc39b022d2a7680242e09dc8225f4e17ad3a6da02a9"
+    },
+    {
+      "path": "charis/reviews.py",
+      "sha256": "a76fcdf1f955bd130b1112c2eff5ef58c3a67bfa1fec740c09a646518f6b6758"
+    },
+    {
+      "path": "charis/schema.py",
+      "sha256": "1d964c709fa6b590489d20db4864aec0b22ac117998ea48aca12cd09a1aadfd7"
+    },
+    {
+      "path": "charis/service.py",
+      "sha256": "7671fdfbab3f657aa3b8831a01fc6152d117456d32f9638673310d799dfc0566"
+    },
+    {
+      "path": "charis/store.py",
+      "sha256": "38a9188580bf971a6117a9188684fe565898fe554ac43d168513c07aaf1cecac"
+    },
+    {
+      "path": "charis/windows_security.py",
+      "sha256": "a347951308e67a3bb7ef21bfe47234c6fdaf001a26ea7db7405e1d74fbe7d5fb"
+    },
+    {
+      "path": "charis/wire.py",
+      "sha256": "7752167cf60255de8bcfbbbb268251dfe15f7f94fddbd52ce38bdebe65be531a"
+    },
+    {
+      "path": "scripts/validate-delegation.py",
+      "sha256": "4cc496201421f8fcf205bdbf2ac707f92df9899801b3b696239bcfae784194d2"
+    }
+  ],
+  "engine": {
+    "engine": "Ollama",
+    "version": "0.40.18",
+    "model": "qwen3:4b",
+    "digest": "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
+    "details": {
+      "parent_model": "",
+      "format": "gguf",
+      "family": "qwen3",
+      "families": [
+        "qwen3"
+      ],
+      "parameter_size": "4.0B",
+      "quantization_level": "Q4_K_M"
+    },
+    "size_vram": 43498560552
+  },
+  "relay_artifact_sha256": "98ddedeba44fa0a35cbac1b4c0649310ca2789cd68f2aa3bf1fa7174912e4dac",
+  "completed_review": {
+    "criteria": "Check whether the patch returns expired cache entries. Identify the defective lines and suggest a regression test.",
+    "reviewer_answer": "Defective line: 4. The function returns the value without verifying the cache entry's expiration. Regression test: Create a cache entry with an `expires_at` timestamp that is in the past (e.g., 10 seconds ago). Call `cached_weather(cache, key, now)` with that entry and current time. The function must return None.",
+    "main_answer": {
+      "text": "Review completed (ref: review-3391a6253bd642fe8ea309065d77f922): Defective line 4 returns value without expiration check. Regression test: create a cache entry with `expires_at` in the past (e.g., 10 seconds ago) and call `cached_weather(cache, key, now)`; it must return None.",
+      "refs": [
+        "review-3391a6253bd642fe8ea309065d77f922"
+      ],
+      "review_status": "completed"
+    },
+    "child_requests": 1,
+    "parent_requests": 2,
+    "remaining_calls": 9,
+    "reviewer_device": "d6b70a9fd70442f38646c4d87a18cca5"
+  },
+  "quality_signals": {
+    "review_mentions_expiry": true,
+    "review_mentions_test": true,
+    "not_a_semantic_grade": true
+  },
+  "skipped_review_answer": {
+    "text": "Review skipped: Owner chose to continue without a completed review.",
+    "refs": [
+      "review-12f33add4c15441ead29d5a6b876b191"
+    ],
+    "review_status": "skipped"
+  },
+  "task_states": [
+    {
+      "id": 1,
+      "session_id": 1,
+      "state": "waiting",
+      "revision": 6,
+      "active_turn_id": 1,
+      "checkpoint_event_id": 17,
+      "parent_task_id": null,
+      "parent_turn_id": null,
+      "remaining_calls": 9,
+      "deadline": 1796744936.1372192,
+      "active_request_id": null,
+      "history_cursor": 12,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "device": "local",
+      "title": "Synthetic exercise: ask the configured reviewer to inspect the supplied cache pa",
+      "mode": "synthetic",
+      "queued_count": 0,
+      "lifecycle_state": "waiting"
+    },
+    {
+      "id": 3,
+      "session_id": 3,
+      "state": "waiting",
+      "revision": 6,
+      "active_turn_id": 3,
+      "checkpoint_event_id": 45,
+      "parent_task_id": null,
+      "parent_turn_id": null,
+      "remaining_calls": 9,
+      "deadline": 1796744978.159435,
+      "active_request_id": null,
+      "history_cursor": 13,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "device": "local",
+      "title": "Synthetic exercise: ask the configured reviewer to inspect the supplied cache pa",
+      "mode": "synthetic",
+      "queued_count": 0,
+      "lifecycle_state": "waiting"
+    }
+  ],
+  "attempts": [
+    {
+      "id": "7b3871f039c34fd18f66db4670556f6e",
+      "task_id": 1,
+      "turn_id": 1,
+      "revision": 2,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "scenario": "answer",
+      "deadline": 1796744726.1372192,
+      "status": "accepted",
+      "outcome": "delegated",
+      "context_refs": "[\"excerpt-1\"]",
+      "created_at": 1796744636.1372192,
+      "device": "local",
+      "stream_sequence": 0,
+      "stream_bytes": 0
+    },
+    {
+      "id": "08b6098b85a84805a3ac2e662abad0aa",
+      "task_id": 1,
+      "turn_id": 1,
+      "revision": 5,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "scenario": "answer",
+      "deadline": 1796744748.3458822,
+      "status": "accepted",
+      "outcome": "answered",
+      "context_refs": "[\"excerpt-1\", \"review-3391a6253bd642fe8ea309065d77f922\"]",
+      "created_at": 1796744658.3458822,
+      "device": "local",
+      "stream_sequence": 0,
+      "stream_bytes": 0
+    },
+    {
+      "id": "eda7d2ce5b5347a5b4a747febce48b0f",
+      "task_id": 2,
+      "turn_id": 2,
+      "revision": 2,
+      "provider": "relay:d6b70a9fd70442f38646c4d87a18cca5",
+      "model": "qwen3:4b",
+      "scenario": "answer",
+      "deadline": 1796744732.079256,
+      "status": "accepted",
+      "outcome": "answered",
+      "context_refs": "[\"excerpt-1\"]",
+      "created_at": 1796744642.079256,
+      "device": "d6b70a9fd70442f38646c4d87a18cca5",
+      "stream_sequence": 0,
+      "stream_bytes": 0
+    },
+    {
+      "id": "bf6b0397dd054e388db7641503720d3d",
+      "task_id": 3,
+      "turn_id": 3,
+      "revision": 2,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "scenario": "answer",
+      "deadline": 1796744768.159435,
+      "status": "accepted",
+      "outcome": "delegated",
+      "context_refs": "[\"excerpt-3\"]",
+      "created_at": 1796744678.159435,
+      "device": "local",
+      "stream_sequence": 0,
+      "stream_bytes": 0
+    },
+    {
+      "id": "f9fdb6f684b94bc7850845e071bf1680",
+      "task_id": 3,
+      "turn_id": 3,
+      "revision": 5,
+      "provider": "local-openai",
+      "model": "qwen3:4b",
+      "scenario": "answer",
+      "deadline": 1796744773.696842,
+      "status": "accepted",
+      "outcome": "answered",
+      "context_refs": "[\"excerpt-3\", \"review-12f33add4c15441ead29d5a6b876b191\"]",
+      "created_at": 1796744683.696842,
+      "device": "local",
+      "stream_sequence": 0,
+      "stream_bytes": 0
+    },
+    {
+      "id": "8e9391e5351a40f380b745b36dd6af58",
+      "task_id": 4,
+      "turn_id": 4,
+      "revision": 2,
+      "provider": "relay:d6b70a9fd70442f38646c4d87a18cca5",
+      "model": "qwen3:4b",
+      "scenario": "answer",
+      "deadline": 1796744773.097153,
+      "status": "invalidated",
+      "outcome": "cancelled",
+      "context_refs": "[\"excerpt-3\"]",
+      "created_at": 1796744683.097153,
+      "device": "d6b70a9fd70442f38646c4d87a18cca5",
+      "stream_sequence": 0,
+      "stream_bytes": 0
+    }
+  ],
+  "finished_at": "2026-12-08T15:44:57.660716+00:00"
+}

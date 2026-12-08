@@ -2,7 +2,9 @@
 
 Charis is a local-first personal AI assistant designed to run conversations and delegate work across your own computers. For each chat, you choose the main agent, any reviewer, and the model and device each uses.
 
-**Status** — Design and planning. This repository contains the architecture, implementation plan and contributor tooling. The first build starts with a macOS host and a CLI assignment that survives a restart.
+**Status** — Core and native Desktop clients for macOS and Windows support durable concurrent chats, authenticated Relays, manual placement and reviewer delegation with scoped context, shared budgets, approval and recovery. Real local inference, Windows Desktop workflows and Mac-to-Windows Relay execution have been validated with bundled synthetic prompts. Private inference remains disabled pending trusted Core integration and owner disclosure authorization; see [containment status and remaining work](docs/CONTAINMENT-STATUS.md).
+
+Start with [macOS Desktop setup](docs/DESKTOP-DEVELOPMENT.md), [Windows Desktop setup](desktop/windows/README.md), [Relay setup](docs/RELAY-DEVELOPMENT.md) or [reviewer setup](docs/REVIEWER-DELEGATION.md). Verification records cover [Mac compatibility](docs/MAC-WINDOWS-COMPATIBILITY.md), [Windows LAN workflows](docs/WINDOWS-LAN-VALIDATION.md) and [remaining device checks](docs/REMOTE-SMOKE-CHECKLIST.md).
 
 [Product architecture](docs/PROPOSAL-charis-product-architecture.md) · [MVP implementation plan](docs/MVP-IMPLEMENTATION-PLAN.md) · [Long-term goals](goals.md)
 

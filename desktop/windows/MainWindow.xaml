@@ -1,0 +1,84 @@
+<Window x:Class="Charis.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Charis" Width="1080" Height="740"
+ MinWidth="800" MinHeight="560" WindowStartupLocation="CenterScreen" Background="#FFFEFC"
+ FontFamily="Segoe UI" FontSize="14" Foreground="#182E30">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Padding" Value="16,9"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Background" Value="#10695D"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".8"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value=".45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="236"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <DockPanel Background="#EDF2EF">
+   <StackPanel DockPanel.Dock="Top" Margin="18,24,18,12">
+    <TextBlock Text="✳  Charis" FontSize="25" FontWeight="SemiBold" Foreground="#10584F"/>
+    <Button x:Name="NewChat" Content="＋  New chat" Margin="0,24,0,26" Click="NewClick"/>
+    <TextBlock Text="CONVERSATIONS" FontSize="11" FontWeight="SemiBold" Foreground="#56736F"/>
+   </StackPanel>
+   <StackPanel DockPanel.Dock="Bottom" Margin="16">
+    <Button x:Name="ModelButton" Content="Local inference" Click="ModelClick" Background="#DBE8E2" Foreground="#10584F"/>
+    <Button x:Name="MeshButton" Content="Relay devices" Click="MeshClick" Margin="0,6" Background="#DBE8E2" Foreground="#10584F"/>
+    <Button x:Name="StateButton" Content="Connection settings" Click="StateClick" Background="#DBE8E2" Foreground="#10584F"/>
+    <TextBlock x:Name="Connection" Margin="2,12,0,0" Foreground="#42635D" Text="Starting Core…" TextWrapping="Wrap"/>
+   </StackPanel>
+   <ListBox x:Name="Chats" Margin="10,0" Background="Transparent" BorderThickness="0" SelectionChanged="SelectedChat"
+            ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Conversations">
+    <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="6,7">
+     <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+     <TextBlock Text="{Binding Detail}" Foreground="#57726C" FontSize="12" Margin="0,3,0,0"/>
+    </StackPanel></DataTemplate></ListBox.ItemTemplate>
+   </ListBox>
+  </DockPanel>
+  <DockPanel Grid.Column="1" Margin="30,24">
+   <Grid DockPanel.Dock="Top" Margin="0,0,0,18">
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel>
+     <TextBlock x:Name="Heading" Text="New chat" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+     <TextBlock x:Name="Subtitle" FontSize="13" Margin="0,4,0,0" Foreground="#607570" TextWrapping="Wrap"/>
+    </StackPanel>
+    <WrapPanel Grid.Column="1" VerticalAlignment="Center">
+     <Button x:Name="ReviewButton" Click="ReviewClick" Visibility="Collapsed" Margin="0,0,6,0" Background="#E2F1EB" Foreground="#10584F"/>
+     <Button x:Name="Cancel" Content="Cancel chat" Background="#923C32" Click="CancelClick" Visibility="Collapsed"/>
+    </WrapPanel>
+   </Grid>
+   <StackPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+    <TextBlock x:Name="Error" Foreground="#A1382E" TextWrapping="Wrap" Margin="0,0,0,8"/>
+    <Border x:Name="Composer" BorderBrush="#B9CCC5" BorderThickness="1" CornerRadius="14" Background="White" Padding="14">
+     <StackPanel>
+      <ComboBox x:Name="Examples" Visibility="Collapsed" Padding="8" AutomationProperties.Name="Bundled prompts"/>
+      <TextBox x:Name="Prompt" BorderThickness="0" FontSize="16" MinHeight="60" MaxHeight="150" TextWrapping="Wrap"
+               AcceptsReturn="True" VerticalScrollBarVisibility="Auto" PreviewKeyDown="OnKey" AutomationProperties.Name="Message"/>
+      <DockPanel Margin="0,10,0,0">
+       <Button DockPanel.Dock="Right" x:Name="Send" Content="Send   ↑" IsEnabled="False" Click="SendClick"/>
+       <Button x:Name="CreateDemo" DockPanel.Dock="Right" Margin="6,0" Content="Set up first" Click="CreateClick" Visibility="Collapsed" Background="#E2F1EB" Foreground="#10584F"/>
+       <ComboBox x:Name="Provider" VerticalAlignment="Center" Padding="8,5" Margin="0,0,6,0"
+                 AutomationProperties.Name="Model and device" DisplayMemberPath="Description" SelectionChanged="ProviderChanged"/>
+      </DockPanel>
+     </StackPanel>
+    </Border>
+    <TextBlock x:Name="Hint" TextWrapping="Wrap" HorizontalAlignment="Center" FontSize="12" Foreground="#647974" Margin="0,9,0,0"/>
+   </StackPanel>
+   <Grid>
+    <StackPanel x:Name="Welcome" HorizontalAlignment="Center" VerticalAlignment="Center">
+     <TextBlock Text="Start a conversation" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+     <TextBlock x:Name="Intro" TextAlignment="Center" TextWrapping="Wrap" Margin="0,10,0,22" Foreground="#56736F"/>
+     <Button x:Name="Mode" Content="Try bundled examples" Click="DemoClick" Background="#E2F1EB" Foreground="#10584F" HorizontalAlignment="Center"/>
+    </StackPanel>
+    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+     <StackPanel x:Name="Messages" Margin="0,6,14,0"/>
+    </ScrollViewer>
+   </Grid>
+  </DockPanel>
+ </Grid>
+</Window>
