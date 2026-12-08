@@ -1,5 +1,11 @@
 # Charis MVP implementation plan
 
+**Containment update — 8 December 2026:** Native CPU confinement now passes on
+macOS and Windows, and the managed Windows adapter passes real Mac–Windows
+synthetic routing, cancellation, queue recovery, review and revocation. Core
+private-use authorization and disclosure grants remain open. See
+[containment readiness and evidence](CONTAINMENT-STATUS.md); private gates stay closed.
+
 **7 December 2026 · Distributed MVP · macOS host first**
 
 The owner can leave a research chat running on the Mac, open a development chat on the RTX desktop and have its main agent delegate a review to the RTX laptop. Closing Desktop leaves both chats running. If the laptop sleeps, the owner can recover the review without losing the research answer or accepting two reviews.

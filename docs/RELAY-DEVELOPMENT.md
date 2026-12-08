@@ -227,11 +227,15 @@ streams a bundled synthetic answer, revokes during another live request and obse
 reconnect denial. It removes its state and credentials and does not touch another
 Core or stop the inference engine. See the [local validation evidence](evidence/2026-12-07-relay-qwen3.json).
 This is loopback validation on one Mac, not a Windows or multi-device pass.
-# Relay protocol 3 readiness update
+## Relay protocol 3 readiness update
 
 Core and Relay must now be upgraded together. Protocol 3 separates `ready`
 (able to accept a request) from `loaded` (weights currently resident). Existing
 HTTP adapters report readiness only for an already loaded model. A managed
 per-request worker can report ready with loaded false. Neither field authorizes
 private material. Version 2 and earlier Relays fail closed before dispatch.
+
+An opt-in [contained Windows CPU provider](WINDOWS-CONTAINMENT.md) now exercises
+this path. The [containment status](CONTAINMENT-STATUS.md) distinguishes tested
+isolation from the remaining private-use authorization work.
 

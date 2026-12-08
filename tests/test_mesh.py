@@ -191,6 +191,52 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("CHARIS_PARENT_ONLY", json.dumps(posts))
         self.assertEqual(json.loads(posts[0]["messages"][-1]["content"])["work"]["role"], "reviewer")
 
+    async def test_cancel_holds_other_admitted_work_until_fresh_reconnect(self):
+        directory, response, _ = await self.paired()
+        relay, session, provider = await self.start_relay(directory)
+        first, second = self.demo(response["device"]), self.demo(response["device"])
+        self.fixture.mode = "slow"
+        self.service.dispatch("run", {"task_id": first})
+        queued = self.service.dispatch("run", {"task_id": second})
+        await until(lambda: self.service.core.show(first)["requests"][0]["stream_sequence"] > 0)
+        self.service.dispatch("cancel", {"task_id": first})
+        await asyncio.gather(session, return_exceptions=True)
+        self.service.pump()
+        self.assertEqual(self.service.core.queue_status(queued["queue_id"])["queue"]["state"], "pending")
+        self.assertEqual(self.service.core.show(second)["requests"], [])
+        self.assertTrue(self.service.mesh.awaiting_cancel_cleanup(response["device"]))
+        self.fixture.mode = "answer"
+        reconnected = asyncio.create_task(relay.session()); self.tasks.append(reconnected)
+        await until(lambda: self.service.core.status(second)["state"] == "waiting")
+        self.assertEqual(self.service.core.status(first)["state"], "cancelled")
+        self.assertEqual(len(self.service.core.show(first)["requests"]), 1)
+        self.assertEqual(len(self.service.core.show(second)["requests"]), 1)
+        self.assertFalse(self.service.mesh.awaiting_cancel_cleanup(response["device"]))
+
+    async def test_cancel_reconnect_grace_expires_without_charge(self):
+        directory, response, _ = await self.paired()
+        relay, session, _ = await self.start_relay(directory)
+        first, second = self.demo(response["device"]), self.demo(response["device"])
+        self.fixture.mode = "slow"
+        self.service.dispatch("run", {"task_id": first})
+        queued = self.service.dispatch("run", {"task_id": second})
+        await until(lambda: self.service.core.show(first)["requests"][0]["stream_sequence"] > 0)
+        self.service.dispatch("cancel", {"task_id": first})
+        await asyncio.gather(session, return_exceptions=True)
+        self.service.mesh.cancel_reconnect_until[response["device"]] = time.monotonic() - 1
+        self.service.pump()
+        row = self.service.core.queue_status(queued["queue_id"])["queue"]
+        self.assertEqual((row["state"], row["reason"]), ("failed", "provider_unavailable"))
+        self.assertEqual(self.service.core.show(second)["requests"], [])
+
+    async def test_mesh_shutdown_closes_live_peer_before_waiting_for_server(self):
+        directory, response, _ = await self.paired()
+        await self.start_relay(directory)
+        self.assertIn(response["device"], self.service.mesh.peers)
+        await asyncio.wait_for(self.service.mesh.close(), 2)
+        self.assertIsNone(self.service.mesh.server)
+        self.assertFalse(self.service.mesh.peers)
+
     async def test_revocation_invalidates_running_and_queued_work_before_disconnect(self):
         directory, response, _ = await self.paired()
         relay, _, _ = await self.start_relay(directory)

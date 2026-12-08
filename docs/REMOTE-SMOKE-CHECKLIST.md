@@ -1,5 +1,9 @@
 # Windows RTX smoke and integration work
 
+The [CPU containment update](CONTAINMENT-STATUS.md) records native Mac/Windows
+probes and actual managed-Relay LAN validation. It does not close GPU, laptop,
+private disclosure or three-device gates below.
+
 **8 December 2026** — [Windows desktop setup](WINDOWS-RELAY.md) and the
 [actual Mac–Windows LAN report](WINDOWS-LAN-VALIDATION.md) now cover pairing,
 concurrent inference, reviewer completion/recovery, skip and revocation on the

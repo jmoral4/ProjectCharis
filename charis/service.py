@@ -264,6 +264,8 @@ class CoreService:
             try:
                 entry = self.registry.resolve(row["provider"], row["model"], row["device"], session["mode"])
                 if not entry["ready"]:
+                    if self.mesh.awaiting_cancel_cleanup(row["device"]):
+                        continue
                     self.core.fail_queue(row["id"], "provider_unavailable")
                     continue
                 if len(self.jobs) >= MAX_ACTIVE_REQUESTS or busy >= entry["capacity"]:

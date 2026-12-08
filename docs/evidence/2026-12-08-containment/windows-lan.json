@@ -1,0 +1,1867 @@
+{
+  "v": 1,
+  "created_at": "2026-12-08T19:14:56.071815+00:00",
+  "checks": {
+    "private_denied": "pass",
+    "arbitrary_demo_input_denied": "pass",
+    "real_answer_42": "pass",
+    "cancel_and_queue_recovery": "pass",
+    "real_reviewer_scripted_parent": "pass",
+    "revoke_during_generation": "pass"
+  },
+  "private_eligible": false,
+  "inventory": {
+    "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+    "label": "Relay",
+    "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+    "device_label": "WinCPU",
+    "model": "mistral-nemo:contained-cpu",
+    "ready": true,
+    "loaded": false,
+    "capacity": 1,
+    "context_tokens": 8192,
+    "streaming": true,
+    "cancellation": "connection_only",
+    "tools": false,
+    "synthetic_only": true,
+    "reason": null,
+    "containment": "unverified"
+  },
+  "answer_task": {
+    "id": 5,
+    "session_id": 5,
+    "objective": "Synthetic exercise. Answer only with the number 42.",
+    "state": "waiting",
+    "revision": 3,
+    "active_turn_id": 3,
+    "checkpoint_event_id": 29,
+    "parent_task_id": null,
+    "parent_turn_id": null,
+    "session": {
+      "id": 5,
+      "owner": "501",
+      "history_cursor": 8,
+      "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+      "model": "mistral-nemo:contained-cpu",
+      "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+      "title": "Synthetic exercise. Answer only with the number 42.",
+      "mode": "synthetic",
+      "fixture_id": "containment"
+    },
+    "events": [
+      {
+        "id": 22,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 1,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "created",
+        "content": "{\"state\": \"ready\", \"revision\": 1}",
+        "time": "2026-12-08T19:14:56.074681+00:00"
+      },
+      {
+        "id": 23,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 2,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "configured",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\"}",
+        "time": "2026-12-08T19:14:56.075363+00:00"
+      },
+      {
+        "id": 24,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 3,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "queued",
+        "content": "{\"queue_id\": 4, \"command\": \"run\"}",
+        "time": "2026-12-08T19:14:56.076350+00:00"
+      },
+      {
+        "id": 25,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 4,
+        "turn_id": 3,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "turn_started",
+        "content": "{\"input\": \"Synthetic exercise. Answer only with the number 42.\", \"queue_id\": 4}",
+        "time": "2026-12-08T19:14:56.076867+00:00"
+      },
+      {
+        "id": 26,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 5,
+        "turn_id": 3,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "origin": "core",
+        "kind": "dispatched",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\", \"scenario\": \"answer\"}",
+        "time": "2026-12-08T19:14:56.077087+00:00"
+      },
+      {
+        "id": 27,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 6,
+        "turn_id": 3,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"4\", \"sequence\": 1, \"provisional\": true}",
+        "time": "2026-12-08T19:15:06.672106+00:00"
+      },
+      {
+        "id": 28,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 7,
+        "turn_id": 3,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"2\", \"sequence\": 2, \"provisional\": true}",
+        "time": "2026-12-08T19:15:06.795137+00:00"
+      },
+      {
+        "id": 29,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 8,
+        "turn_id": 3,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "origin": "provider",
+        "kind": "answered",
+        "content": "{\"text\": \"42\", \"refs\": []}",
+        "time": "2026-12-08T19:15:07.777541+00:00"
+      }
+    ],
+    "audit": [
+      {
+        "id": 22,
+        "task_id": 5,
+        "event_id": 22,
+        "request_id": null,
+        "operation": "new",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:14:56.074713+00:00"
+      },
+      {
+        "id": 23,
+        "task_id": 5,
+        "event_id": 23,
+        "request_id": null,
+        "operation": "configured",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:14:56.075391+00:00"
+      },
+      {
+        "id": 24,
+        "task_id": 5,
+        "event_id": 24,
+        "request_id": null,
+        "operation": "queued",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:14:56.076376+00:00"
+      },
+      {
+        "id": 25,
+        "task_id": 5,
+        "event_id": 25,
+        "request_id": null,
+        "operation": "run",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:14:56.076893+00:00"
+      },
+      {
+        "id": 26,
+        "task_id": 5,
+        "event_id": 26,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "operation": "dispatched",
+        "outcome": "accepted",
+        "reason_code": "dispatch_committed",
+        "time": "2026-12-08T19:14:56.077093+00:00"
+      },
+      {
+        "id": 27,
+        "task_id": 5,
+        "event_id": 27,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:15:06.672175+00:00"
+      },
+      {
+        "id": 28,
+        "task_id": 5,
+        "event_id": 28,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:15:06.795249+00:00"
+      },
+      {
+        "id": 29,
+        "task_id": 5,
+        "event_id": 29,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "operation": "answer",
+        "outcome": "accepted",
+        "reason_code": "validated_answer",
+        "time": "2026-12-08T19:15:07.777692+00:00"
+      }
+    ],
+    "turns": [
+      {
+        "id": 3,
+        "task_id": 5,
+        "number": 1,
+        "input": "Synthetic exercise. Answer only with the number 42.",
+        "state": "waiting",
+        "remaining_calls": 11,
+        "deadline": 1796757596.0767171,
+        "active_request_id": null
+      }
+    ],
+    "requests": [
+      {
+        "id": "ce41a457ba8f47009429510ffc3bf47c",
+        "task_id": 5,
+        "turn_id": 3,
+        "revision": 2,
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "scenario": "answer",
+        "deadline": 1796757386.0767171,
+        "status": "accepted",
+        "outcome": "answered",
+        "context_refs": "[]",
+        "created_at": 1796757296.0767171,
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "stream_sequence": 2,
+        "stream_bytes": 2
+      }
+    ],
+    "queue": [
+      {
+        "id": 4,
+        "task_id": 5,
+        "command": "run",
+        "question": null,
+        "new_turn": 0,
+        "script": "answer",
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "state": "dispatched",
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "reason": null,
+        "created_at": 1796757296.076237
+      }
+    ]
+  },
+  "cancel_to_next_answer_seconds": 17.437,
+  "cancelled_task": {
+    "id": 5,
+    "session_id": 5,
+    "objective": "Synthetic exercise. Answer only with the number 42.",
+    "state": "cancelled",
+    "revision": 5,
+    "active_turn_id": 4,
+    "checkpoint_event_id": 29,
+    "parent_task_id": null,
+    "parent_turn_id": null,
+    "session": {
+      "id": 5,
+      "owner": "501",
+      "history_cursor": 13,
+      "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+      "model": "mistral-nemo:contained-cpu",
+      "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+      "title": "Synthetic exercise. Answer only with the number 42.",
+      "mode": "synthetic",
+      "fixture_id": "containment"
+    },
+    "events": [
+      {
+        "id": 22,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 1,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "created",
+        "content": "{\"state\": \"ready\", \"revision\": 1}",
+        "time": "2026-12-08T19:14:56.074681+00:00"
+      },
+      {
+        "id": 23,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 2,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "configured",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\"}",
+        "time": "2026-12-08T19:14:56.075363+00:00"
+      },
+      {
+        "id": 24,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 3,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "queued",
+        "content": "{\"queue_id\": 4, \"command\": \"run\"}",
+        "time": "2026-12-08T19:14:56.076350+00:00"
+      },
+      {
+        "id": 25,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 4,
+        "turn_id": 3,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "turn_started",
+        "content": "{\"input\": \"Synthetic exercise. Answer only with the number 42.\", \"queue_id\": 4}",
+        "time": "2026-12-08T19:14:56.076867+00:00"
+      },
+      {
+        "id": 26,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 5,
+        "turn_id": 3,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "origin": "core",
+        "kind": "dispatched",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\", \"scenario\": \"answer\"}",
+        "time": "2026-12-08T19:14:56.077087+00:00"
+      },
+      {
+        "id": 27,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 6,
+        "turn_id": 3,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"4\", \"sequence\": 1, \"provisional\": true}",
+        "time": "2026-12-08T19:15:06.672106+00:00"
+      },
+      {
+        "id": 28,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 7,
+        "turn_id": 3,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"2\", \"sequence\": 2, \"provisional\": true}",
+        "time": "2026-12-08T19:15:06.795137+00:00"
+      },
+      {
+        "id": 29,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 8,
+        "turn_id": 3,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "origin": "provider",
+        "kind": "answered",
+        "content": "{\"text\": \"42\", \"refs\": []}",
+        "time": "2026-12-08T19:15:07.777541+00:00"
+      },
+      {
+        "id": 30,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 9,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "queued",
+        "content": "{\"queue_id\": 5, \"command\": \"ask\"}",
+        "time": "2026-12-08T19:15:07.822042+00:00"
+      },
+      {
+        "id": 31,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 10,
+        "turn_id": 4,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "turn_started",
+        "content": "{\"input\": \"Synthetic exercise. Count from one to one thousand using digits separated by spaces.\", \"queue_id\": 5}",
+        "time": "2026-12-08T19:15:07.822935+00:00"
+      },
+      {
+        "id": 32,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 11,
+        "turn_id": 4,
+        "request_id": "1a79376be33b471ab668bd9dc6b5b25c",
+        "origin": "core",
+        "kind": "dispatched",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\", \"scenario\": \"answer\"}",
+        "time": "2026-12-08T19:15:07.823211+00:00"
+      },
+      {
+        "id": 33,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 12,
+        "turn_id": 4,
+        "request_id": "1a79376be33b471ab668bd9dc6b5b25c",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"4\", \"sequence\": 1, \"provisional\": true}",
+        "time": "2026-12-08T19:15:19.440181+00:00"
+      },
+      {
+        "id": 37,
+        "session_id": 5,
+        "task_id": 5,
+        "sequence": 13,
+        "turn_id": 4,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "cancelled",
+        "content": "{}",
+        "time": "2026-12-08T19:15:19.464733+00:00"
+      }
+    ],
+    "audit": [
+      {
+        "id": 22,
+        "task_id": 5,
+        "event_id": 22,
+        "request_id": null,
+        "operation": "new",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:14:56.074713+00:00"
+      },
+      {
+        "id": 23,
+        "task_id": 5,
+        "event_id": 23,
+        "request_id": null,
+        "operation": "configured",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:14:56.075391+00:00"
+      },
+      {
+        "id": 24,
+        "task_id": 5,
+        "event_id": 24,
+        "request_id": null,
+        "operation": "queued",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:14:56.076376+00:00"
+      },
+      {
+        "id": 25,
+        "task_id": 5,
+        "event_id": 25,
+        "request_id": null,
+        "operation": "run",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:14:56.076893+00:00"
+      },
+      {
+        "id": 26,
+        "task_id": 5,
+        "event_id": 26,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "operation": "dispatched",
+        "outcome": "accepted",
+        "reason_code": "dispatch_committed",
+        "time": "2026-12-08T19:14:56.077093+00:00"
+      },
+      {
+        "id": 27,
+        "task_id": 5,
+        "event_id": 27,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:15:06.672175+00:00"
+      },
+      {
+        "id": 28,
+        "task_id": 5,
+        "event_id": 28,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:15:06.795249+00:00"
+      },
+      {
+        "id": 29,
+        "task_id": 5,
+        "event_id": 29,
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "operation": "answer",
+        "outcome": "accepted",
+        "reason_code": "validated_answer",
+        "time": "2026-12-08T19:15:07.777692+00:00"
+      },
+      {
+        "id": 30,
+        "task_id": 5,
+        "event_id": 30,
+        "request_id": null,
+        "operation": "queued",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:07.822112+00:00"
+      },
+      {
+        "id": 31,
+        "task_id": 5,
+        "event_id": 31,
+        "request_id": null,
+        "operation": "ask",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:07.822976+00:00"
+      },
+      {
+        "id": 32,
+        "task_id": 5,
+        "event_id": 32,
+        "request_id": "1a79376be33b471ab668bd9dc6b5b25c",
+        "operation": "dispatched",
+        "outcome": "accepted",
+        "reason_code": "dispatch_committed",
+        "time": "2026-12-08T19:15:07.823221+00:00"
+      },
+      {
+        "id": 33,
+        "task_id": 5,
+        "event_id": 33,
+        "request_id": "1a79376be33b471ab668bd9dc6b5b25c",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:15:19.440222+00:00"
+      },
+      {
+        "id": 37,
+        "task_id": 5,
+        "event_id": 37,
+        "request_id": null,
+        "operation": "cancel",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:19.464761+00:00"
+      }
+    ],
+    "turns": [
+      {
+        "id": 3,
+        "task_id": 5,
+        "number": 1,
+        "input": "Synthetic exercise. Answer only with the number 42.",
+        "state": "waiting",
+        "remaining_calls": 11,
+        "deadline": 1796757596.0767171,
+        "active_request_id": null
+      },
+      {
+        "id": 4,
+        "task_id": 5,
+        "number": 2,
+        "input": "Synthetic exercise. Count from one to one thousand using digits separated by spaces.",
+        "state": "cancelled",
+        "remaining_calls": 11,
+        "deadline": 1796757607.8227258,
+        "active_request_id": null
+      }
+    ],
+    "requests": [
+      {
+        "id": "ce41a457ba8f47009429510ffc3bf47c",
+        "task_id": 5,
+        "turn_id": 3,
+        "revision": 2,
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "scenario": "answer",
+        "deadline": 1796757386.0767171,
+        "status": "accepted",
+        "outcome": "answered",
+        "context_refs": "[]",
+        "created_at": 1796757296.0767171,
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "stream_sequence": 2,
+        "stream_bytes": 2
+      },
+      {
+        "id": "1a79376be33b471ab668bd9dc6b5b25c",
+        "task_id": 5,
+        "turn_id": 4,
+        "revision": 4,
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "scenario": "answer",
+        "deadline": 1796757397.8227258,
+        "status": "invalidated",
+        "outcome": "cancelled",
+        "context_refs": "[\"event-29\"]",
+        "created_at": 1796757307.8227258,
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "stream_sequence": 1,
+        "stream_bytes": 1
+      }
+    ],
+    "queue": [
+      {
+        "id": 4,
+        "task_id": 5,
+        "command": "run",
+        "question": null,
+        "new_turn": 0,
+        "script": "answer",
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "state": "dispatched",
+        "request_id": "ce41a457ba8f47009429510ffc3bf47c",
+        "reason": null,
+        "created_at": 1796757296.076237
+      },
+      {
+        "id": 5,
+        "task_id": 5,
+        "command": "ask",
+        "question": "Synthetic exercise. Count from one to one thousand using digits separated by spaces.",
+        "new_turn": 0,
+        "script": "answer",
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "state": "dispatched",
+        "request_id": "1a79376be33b471ab668bd9dc6b5b25c",
+        "reason": null,
+        "created_at": 1796757307.8217301
+      }
+    ]
+  },
+  "queued_task": {
+    "id": 6,
+    "session_id": 6,
+    "objective": "Synthetic exercise. Answer only with the number 42.",
+    "state": "waiting",
+    "revision": 3,
+    "active_turn_id": 5,
+    "checkpoint_event_id": 42,
+    "parent_task_id": null,
+    "parent_turn_id": null,
+    "session": {
+      "id": 6,
+      "owner": "501",
+      "history_cursor": 8,
+      "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+      "model": "mistral-nemo:contained-cpu",
+      "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+      "title": "Synthetic exercise. Answer only with the number 42.",
+      "mode": "synthetic",
+      "fixture_id": "containment"
+    },
+    "events": [
+      {
+        "id": 34,
+        "session_id": 6,
+        "task_id": 6,
+        "sequence": 1,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "created",
+        "content": "{\"state\": \"ready\", \"revision\": 1}",
+        "time": "2026-12-08T19:15:19.461980+00:00"
+      },
+      {
+        "id": 35,
+        "session_id": 6,
+        "task_id": 6,
+        "sequence": 2,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "configured",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\"}",
+        "time": "2026-12-08T19:15:19.462651+00:00"
+      },
+      {
+        "id": 36,
+        "session_id": 6,
+        "task_id": 6,
+        "sequence": 3,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "queued",
+        "content": "{\"queue_id\": 6, \"command\": \"run\"}",
+        "time": "2026-12-08T19:15:19.463327+00:00"
+      },
+      {
+        "id": 38,
+        "session_id": 6,
+        "task_id": 6,
+        "sequence": 4,
+        "turn_id": 5,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "turn_started",
+        "content": "{\"input\": \"Synthetic exercise. Answer only with the number 42.\", \"queue_id\": 6}",
+        "time": "2026-12-08T19:15:24.528277+00:00"
+      },
+      {
+        "id": 39,
+        "session_id": 6,
+        "task_id": 6,
+        "sequence": 5,
+        "turn_id": 5,
+        "request_id": "680b2361ad1544af88409e1aa6bd1818",
+        "origin": "core",
+        "kind": "dispatched",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\", \"scenario\": \"answer\"}",
+        "time": "2026-12-08T19:15:24.528428+00:00"
+      },
+      {
+        "id": 40,
+        "session_id": 6,
+        "task_id": 6,
+        "sequence": 6,
+        "turn_id": 5,
+        "request_id": "680b2361ad1544af88409e1aa6bd1818",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"4\", \"sequence\": 1, \"provisional\": true}",
+        "time": "2026-12-08T19:15:35.709515+00:00"
+      },
+      {
+        "id": 41,
+        "session_id": 6,
+        "task_id": 6,
+        "sequence": 7,
+        "turn_id": 5,
+        "request_id": "680b2361ad1544af88409e1aa6bd1818",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"2\", \"sequence\": 2, \"provisional\": true}",
+        "time": "2026-12-08T19:15:35.829998+00:00"
+      },
+      {
+        "id": 42,
+        "session_id": 6,
+        "task_id": 6,
+        "sequence": 8,
+        "turn_id": 5,
+        "request_id": "680b2361ad1544af88409e1aa6bd1818",
+        "origin": "provider",
+        "kind": "answered",
+        "content": "{\"text\": \"42\", \"refs\": []}",
+        "time": "2026-12-08T19:15:36.796931+00:00"
+      }
+    ],
+    "audit": [
+      {
+        "id": 34,
+        "task_id": 6,
+        "event_id": 34,
+        "request_id": null,
+        "operation": "new",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:19.462013+00:00"
+      },
+      {
+        "id": 35,
+        "task_id": 6,
+        "event_id": 35,
+        "request_id": null,
+        "operation": "configured",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:19.462678+00:00"
+      },
+      {
+        "id": 36,
+        "task_id": 6,
+        "event_id": 36,
+        "request_id": null,
+        "operation": "queued",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:19.463352+00:00"
+      },
+      {
+        "id": 38,
+        "task_id": 6,
+        "event_id": 38,
+        "request_id": null,
+        "operation": "run",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:24.528309+00:00"
+      },
+      {
+        "id": 39,
+        "task_id": 6,
+        "event_id": 39,
+        "request_id": "680b2361ad1544af88409e1aa6bd1818",
+        "operation": "dispatched",
+        "outcome": "accepted",
+        "reason_code": "dispatch_committed",
+        "time": "2026-12-08T19:15:24.528434+00:00"
+      },
+      {
+        "id": 40,
+        "task_id": 6,
+        "event_id": 40,
+        "request_id": "680b2361ad1544af88409e1aa6bd1818",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:15:35.709570+00:00"
+      },
+      {
+        "id": 41,
+        "task_id": 6,
+        "event_id": 41,
+        "request_id": "680b2361ad1544af88409e1aa6bd1818",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:15:35.830104+00:00"
+      },
+      {
+        "id": 42,
+        "task_id": 6,
+        "event_id": 42,
+        "request_id": "680b2361ad1544af88409e1aa6bd1818",
+        "operation": "answer",
+        "outcome": "accepted",
+        "reason_code": "validated_answer",
+        "time": "2026-12-08T19:15:36.797044+00:00"
+      }
+    ],
+    "turns": [
+      {
+        "id": 5,
+        "task_id": 6,
+        "number": 1,
+        "input": "Synthetic exercise. Answer only with the number 42.",
+        "state": "waiting",
+        "remaining_calls": 11,
+        "deadline": 1796757624.5281532,
+        "active_request_id": null
+      }
+    ],
+    "requests": [
+      {
+        "id": "680b2361ad1544af88409e1aa6bd1818",
+        "task_id": 6,
+        "turn_id": 5,
+        "revision": 2,
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "scenario": "answer",
+        "deadline": 1796757414.5281532,
+        "status": "accepted",
+        "outcome": "answered",
+        "context_refs": "[]",
+        "created_at": 1796757324.5281532,
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "stream_sequence": 2,
+        "stream_bytes": 2
+      }
+    ],
+    "queue": [
+      {
+        "id": 6,
+        "task_id": 6,
+        "command": "run",
+        "question": null,
+        "new_turn": 0,
+        "script": "answer",
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "state": "dispatched",
+        "request_id": "680b2361ad1544af88409e1aa6bd1818",
+        "reason": null,
+        "created_at": 1796757319.463246
+      }
+    ]
+  },
+  "review_parent": {
+    "id": 7,
+    "session_id": 7,
+    "objective": "Synthetic exercise: ask the configured reviewer to inspect the supplied cache patch, then incorporate its findings. Parent-only marker CHARIS_PARENT_ONLY_53f2 must not be disclosed to the reviewer.",
+    "state": "waiting",
+    "revision": 6,
+    "active_turn_id": 6,
+    "checkpoint_event_id": 58,
+    "parent_task_id": null,
+    "parent_turn_id": null,
+    "session": {
+      "id": 7,
+      "owner": "501",
+      "history_cursor": 11,
+      "provider": "scripted",
+      "model": "scripted-v1",
+      "device": "local",
+      "title": "Synthetic exercise: ask the configured reviewer to inspect the supplied cache pa",
+      "mode": "synthetic",
+      "fixture_id": "delegation"
+    },
+    "events": [
+      {
+        "id": 43,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 1,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "created",
+        "content": "{\"state\": \"ready\", \"revision\": 1}",
+        "time": "2026-12-08T19:15:36.904527+00:00"
+      },
+      {
+        "id": 44,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 2,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "reviewer_configured",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\"}",
+        "time": "2026-12-08T19:15:36.906206+00:00"
+      },
+      {
+        "id": 45,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 3,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "queued",
+        "content": "{\"queue_id\": 7, \"command\": \"run\"}",
+        "time": "2026-12-08T19:15:36.907730+00:00"
+      },
+      {
+        "id": 46,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 4,
+        "turn_id": 6,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "turn_started",
+        "content": "{\"input\": \"Synthetic exercise: ask the configured reviewer to inspect the supplied cache patch, then incorporate its findings. Parent-only marker CHARIS_PARENT_ONLY_53f2 must not be disclosed to the reviewer.\", \"queue_id\": 7}",
+        "time": "2026-12-08T19:15:36.908588+00:00"
+      },
+      {
+        "id": 47,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 5,
+        "turn_id": 6,
+        "request_id": "53501cfc9ba44297bf6ce2b08de113fc",
+        "origin": "core",
+        "kind": "dispatched",
+        "content": "{\"provider\": \"scripted\", \"model\": \"scripted-v1\", \"device\": \"local\", \"scenario\": \"answer\"}",
+        "time": "2026-12-08T19:15:36.908878+00:00"
+      },
+      {
+        "id": 49,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 6,
+        "turn_id": 6,
+        "request_id": "53501cfc9ba44297bf6ce2b08de113fc",
+        "origin": "provider",
+        "kind": "delegated",
+        "content": "{\"delegation_id\": \"71627003e78344b2b3969f6d20d1cd5a\", \"child_task_id\": 8, \"approval_required\": false}",
+        "time": "2026-12-08T19:15:36.910631+00:00"
+      },
+      {
+        "id": 54,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 7,
+        "turn_id": 6,
+        "request_id": null,
+        "origin": "core",
+        "kind": "review_completed",
+        "content": "{\"delegation_id\": \"71627003e78344b2b3969f6d20d1cd5a\", \"child_task_id\": 8}",
+        "time": "2026-12-08T19:16:06.326373+00:00"
+      },
+      {
+        "id": 55,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 8,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "core",
+        "kind": "queued",
+        "content": "{\"queue_id\": 9, \"command\": \"resume\", \"delegation_id\": \"71627003e78344b2b3969f6d20d1cd5a\"}",
+        "time": "2026-12-08T19:16:06.326424+00:00"
+      },
+      {
+        "id": 56,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 9,
+        "turn_id": 6,
+        "request_id": null,
+        "origin": "core",
+        "kind": "resumed",
+        "content": "{}",
+        "time": "2026-12-08T19:16:06.327338+00:00"
+      },
+      {
+        "id": 57,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 10,
+        "turn_id": 6,
+        "request_id": "14df632b66d44030976952206ee62823",
+        "origin": "core",
+        "kind": "dispatched",
+        "content": "{\"provider\": \"scripted\", \"model\": \"scripted-v1\", \"device\": \"local\", \"scenario\": \"answer\"}",
+        "time": "2026-12-08T19:16:06.327517+00:00"
+      },
+      {
+        "id": 58,
+        "session_id": 7,
+        "task_id": 7,
+        "sequence": 11,
+        "turn_id": 6,
+        "request_id": "14df632b66d44030976952206ee62823",
+        "origin": "provider",
+        "kind": "answered",
+        "content": "{\"text\": \"Simulated main: review completed. The patch does not check if the cache entry has expired before returning it. The defective line is 4, where it returns entry['value'] without checking if 'now' is greater than entry['expires_at']. A regression test should involve checking that the function returns None for expired entries.\", \"refs\": [\"review-71627003e78344b2b3969f6d20d1cd5a\"], \"review_status\": \"completed\"}",
+        "time": "2026-12-08T19:16:06.328272+00:00"
+      }
+    ],
+    "audit": [
+      {
+        "id": 43,
+        "task_id": 7,
+        "event_id": 43,
+        "request_id": null,
+        "operation": "new",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:36.904587+00:00"
+      },
+      {
+        "id": 44,
+        "task_id": 7,
+        "event_id": 44,
+        "request_id": null,
+        "operation": "reviewer_configured",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:36.906262+00:00"
+      },
+      {
+        "id": 45,
+        "task_id": 7,
+        "event_id": 45,
+        "request_id": null,
+        "operation": "queued",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:36.907793+00:00"
+      },
+      {
+        "id": 46,
+        "task_id": 7,
+        "event_id": 46,
+        "request_id": null,
+        "operation": "run",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:36.908630+00:00"
+      },
+      {
+        "id": 47,
+        "task_id": 7,
+        "event_id": 47,
+        "request_id": "53501cfc9ba44297bf6ce2b08de113fc",
+        "operation": "dispatched",
+        "outcome": "accepted",
+        "reason_code": "dispatch_committed",
+        "time": "2026-12-08T19:15:36.908887+00:00"
+      },
+      {
+        "id": 49,
+        "task_id": 7,
+        "event_id": 49,
+        "request_id": "53501cfc9ba44297bf6ce2b08de113fc",
+        "operation": "delegate",
+        "outcome": "accepted",
+        "reason_code": "validated_delegation",
+        "time": "2026-12-08T19:15:36.910641+00:00"
+      },
+      {
+        "id": 54,
+        "task_id": 7,
+        "event_id": 54,
+        "request_id": null,
+        "operation": "review_completed",
+        "outcome": "accepted",
+        "reason_code": "review_result_accepted",
+        "time": "2026-12-08T19:16:06.326382+00:00"
+      },
+      {
+        "id": 55,
+        "task_id": 7,
+        "event_id": 55,
+        "request_id": null,
+        "operation": "queued",
+        "outcome": "accepted",
+        "reason_code": "review_work_authorized",
+        "time": "2026-12-08T19:16:06.326430+00:00"
+      },
+      {
+        "id": 56,
+        "task_id": 7,
+        "event_id": 56,
+        "request_id": null,
+        "operation": "resume",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:16:06.327366+00:00"
+      },
+      {
+        "id": 57,
+        "task_id": 7,
+        "event_id": 57,
+        "request_id": "14df632b66d44030976952206ee62823",
+        "operation": "dispatched",
+        "outcome": "accepted",
+        "reason_code": "dispatch_committed",
+        "time": "2026-12-08T19:16:06.327523+00:00"
+      },
+      {
+        "id": 58,
+        "task_id": 7,
+        "event_id": 58,
+        "request_id": "14df632b66d44030976952206ee62823",
+        "operation": "answer",
+        "outcome": "accepted",
+        "reason_code": "validated_answer",
+        "time": "2026-12-08T19:16:06.328317+00:00"
+      }
+    ],
+    "turns": [
+      {
+        "id": 6,
+        "task_id": 7,
+        "number": 1,
+        "input": "Synthetic exercise: ask the configured reviewer to inspect the supplied cache patch, then incorporate its findings. Parent-only marker CHARIS_PARENT_ONLY_53f2 must not be disclosed to the reviewer.",
+        "state": "waiting",
+        "remaining_calls": 9,
+        "deadline": 1796757636.908364,
+        "active_request_id": null
+      }
+    ],
+    "requests": [
+      {
+        "id": "53501cfc9ba44297bf6ce2b08de113fc",
+        "task_id": 7,
+        "turn_id": 6,
+        "revision": 2,
+        "provider": "scripted",
+        "model": "scripted-v1",
+        "scenario": "answer",
+        "deadline": 1796757426.908364,
+        "status": "accepted",
+        "outcome": "delegated",
+        "context_refs": "[\"excerpt-6\"]",
+        "created_at": 1796757336.908364,
+        "device": "local",
+        "stream_sequence": 0,
+        "stream_bytes": 0
+      },
+      {
+        "id": "14df632b66d44030976952206ee62823",
+        "task_id": 7,
+        "turn_id": 6,
+        "revision": 5,
+        "provider": "scripted",
+        "model": "scripted-v1",
+        "scenario": "answer",
+        "deadline": 1796757456.32724,
+        "status": "accepted",
+        "outcome": "answered",
+        "context_refs": "[\"excerpt-6\", \"review-71627003e78344b2b3969f6d20d1cd5a\"]",
+        "created_at": 1796757366.32724,
+        "device": "local",
+        "stream_sequence": 0,
+        "stream_bytes": 0
+      }
+    ],
+    "queue": [
+      {
+        "id": 7,
+        "task_id": 7,
+        "command": "run",
+        "question": null,
+        "new_turn": 0,
+        "script": "answer",
+        "provider": "scripted",
+        "model": "scripted-v1",
+        "device": "local",
+        "state": "dispatched",
+        "request_id": "53501cfc9ba44297bf6ce2b08de113fc",
+        "reason": null,
+        "created_at": 1796757336.9075031
+      },
+      {
+        "id": 9,
+        "task_id": 7,
+        "command": "resume",
+        "question": null,
+        "new_turn": 0,
+        "script": "answer",
+        "provider": "scripted",
+        "model": "scripted-v1",
+        "device": "local",
+        "state": "dispatched",
+        "request_id": "14df632b66d44030976952206ee62823",
+        "reason": null,
+        "created_at": 1796757366.326391
+      }
+    ]
+  },
+  "review_child": {
+    "id": 8,
+    "session_id": 8,
+    "objective": "Check whether the patch returns expired cache entries. Identify the defective lines and suggest a regression test.",
+    "state": "completed",
+    "revision": 3,
+    "active_turn_id": 7,
+    "checkpoint_event_id": 53,
+    "parent_task_id": 7,
+    "parent_turn_id": 6,
+    "session": {
+      "id": 8,
+      "owner": "501",
+      "history_cursor": 5,
+      "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+      "model": "mistral-nemo:contained-cpu",
+      "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+      "title": "Reviewer",
+      "mode": "synthetic",
+      "fixture_id": "delegation"
+    },
+    "events": [
+      {
+        "id": 48,
+        "session_id": 8,
+        "task_id": 8,
+        "sequence": 1,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "core",
+        "kind": "created",
+        "content": "{\"state\": \"ready\", \"parent_task_id\": 7}",
+        "time": "2026-12-08T19:15:36.910343+00:00"
+      },
+      {
+        "id": 50,
+        "session_id": 8,
+        "task_id": 8,
+        "sequence": 2,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "core",
+        "kind": "queued",
+        "content": "{\"queue_id\": 8, \"command\": \"run\", \"delegation_id\": \"71627003e78344b2b3969f6d20d1cd5a\"}",
+        "time": "2026-12-08T19:15:36.910755+00:00"
+      },
+      {
+        "id": 51,
+        "session_id": 8,
+        "task_id": 8,
+        "sequence": 3,
+        "turn_id": 7,
+        "request_id": null,
+        "origin": "core",
+        "kind": "turn_started",
+        "content": "{\"input\": \"Check whether the patch returns expired cache entries. Identify the defective lines and suggest a regression test.\", \"queue_id\": 8}",
+        "time": "2026-12-08T19:15:36.911580+00:00"
+      },
+      {
+        "id": 52,
+        "session_id": 8,
+        "task_id": 8,
+        "sequence": 4,
+        "turn_id": 7,
+        "request_id": "18296207302249d796cb80ac8e25852d",
+        "origin": "core",
+        "kind": "dispatched",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\", \"scenario\": \"answer\"}",
+        "time": "2026-12-08T19:15:36.911891+00:00"
+      },
+      {
+        "id": 53,
+        "session_id": 8,
+        "task_id": 8,
+        "sequence": 5,
+        "turn_id": 7,
+        "request_id": "18296207302249d796cb80ac8e25852d",
+        "origin": "provider",
+        "kind": "answered",
+        "content": "{\"text\": \"The patch does not check if the cache entry has expired before returning it. The defective line is 4, where it returns entry['value'] without checking if 'now' is greater than entry['expires_at']. A regression test should involve checking that the function returns None for expired entries.\", \"refs\": [\"excerpt-6\"]}",
+        "time": "2026-12-08T19:16:06.326132+00:00"
+      }
+    ],
+    "audit": [
+      {
+        "id": 48,
+        "task_id": 8,
+        "event_id": 48,
+        "request_id": null,
+        "operation": "created",
+        "outcome": "accepted",
+        "reason_code": "validated_delegation",
+        "time": "2026-12-08T19:15:36.910392+00:00"
+      },
+      {
+        "id": 50,
+        "task_id": 8,
+        "event_id": 50,
+        "request_id": null,
+        "operation": "queued",
+        "outcome": "accepted",
+        "reason_code": "review_work_authorized",
+        "time": "2026-12-08T19:15:36.910764+00:00"
+      },
+      {
+        "id": 51,
+        "task_id": 8,
+        "event_id": 51,
+        "request_id": null,
+        "operation": "run",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:15:36.911625+00:00"
+      },
+      {
+        "id": 52,
+        "task_id": 8,
+        "event_id": 52,
+        "request_id": "18296207302249d796cb80ac8e25852d",
+        "operation": "dispatched",
+        "outcome": "accepted",
+        "reason_code": "dispatch_committed",
+        "time": "2026-12-08T19:15:36.911901+00:00"
+      },
+      {
+        "id": 53,
+        "task_id": 8,
+        "event_id": 53,
+        "request_id": "18296207302249d796cb80ac8e25852d",
+        "operation": "answer",
+        "outcome": "accepted",
+        "reason_code": "validated_answer",
+        "time": "2026-12-08T19:16:06.326199+00:00"
+      }
+    ],
+    "turns": [
+      {
+        "id": 7,
+        "task_id": 8,
+        "number": 1,
+        "input": "Check whether the patch returns expired cache entries. Identify the defective lines and suggest a regression test.",
+        "state": "completed",
+        "remaining_calls": 11,
+        "deadline": 1796757636.908364,
+        "active_request_id": null
+      }
+    ],
+    "requests": [
+      {
+        "id": "18296207302249d796cb80ac8e25852d",
+        "task_id": 8,
+        "turn_id": 7,
+        "revision": 2,
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "scenario": "answer",
+        "deadline": 1796757426.9113789,
+        "status": "accepted",
+        "outcome": "answered",
+        "context_refs": "[\"excerpt-6\"]",
+        "created_at": 1796757336.9113789,
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "stream_sequence": 0,
+        "stream_bytes": 0
+      }
+    ],
+    "queue": [
+      {
+        "id": 8,
+        "task_id": 8,
+        "command": "run",
+        "question": null,
+        "new_turn": 0,
+        "script": "answer",
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "state": "dispatched",
+        "request_id": "18296207302249d796cb80ac8e25852d",
+        "reason": null,
+        "created_at": 1796757336.910679
+      }
+    ]
+  },
+  "revoked_task": {
+    "id": 9,
+    "session_id": 9,
+    "objective": "Synthetic exercise. Answer only with the number 42.",
+    "state": "paused",
+    "revision": 5,
+    "active_turn_id": 9,
+    "checkpoint_event_id": 66,
+    "parent_task_id": null,
+    "parent_turn_id": null,
+    "session": {
+      "id": 9,
+      "owner": "501",
+      "history_cursor": 13,
+      "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+      "model": "mistral-nemo:contained-cpu",
+      "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+      "title": "Synthetic exercise. Answer only with the number 42.",
+      "mode": "synthetic",
+      "fixture_id": "containment"
+    },
+    "events": [
+      {
+        "id": 59,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 1,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "created",
+        "content": "{\"state\": \"ready\", \"revision\": 1}",
+        "time": "2026-12-08T19:16:06.418589+00:00"
+      },
+      {
+        "id": 60,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 2,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "configured",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\"}",
+        "time": "2026-12-08T19:16:06.419860+00:00"
+      },
+      {
+        "id": 61,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 3,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "queued",
+        "content": "{\"queue_id\": 10, \"command\": \"run\"}",
+        "time": "2026-12-08T19:16:06.420573+00:00"
+      },
+      {
+        "id": 62,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 4,
+        "turn_id": 8,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "turn_started",
+        "content": "{\"input\": \"Synthetic exercise. Answer only with the number 42.\", \"queue_id\": 10}",
+        "time": "2026-12-08T19:16:06.420986+00:00"
+      },
+      {
+        "id": 63,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 5,
+        "turn_id": 8,
+        "request_id": "30a6b0b9d01e4718a346200cd6be7932",
+        "origin": "core",
+        "kind": "dispatched",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\", \"scenario\": \"answer\"}",
+        "time": "2026-12-08T19:16:06.421138+00:00"
+      },
+      {
+        "id": 64,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 6,
+        "turn_id": 8,
+        "request_id": "30a6b0b9d01e4718a346200cd6be7932",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"4\", \"sequence\": 1, \"provisional\": true}",
+        "time": "2026-12-08T19:16:17.776773+00:00"
+      },
+      {
+        "id": 65,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 7,
+        "turn_id": 8,
+        "request_id": "30a6b0b9d01e4718a346200cd6be7932",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"2\", \"sequence\": 2, \"provisional\": true}",
+        "time": "2026-12-08T19:16:17.897472+00:00"
+      },
+      {
+        "id": 66,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 8,
+        "turn_id": 8,
+        "request_id": "30a6b0b9d01e4718a346200cd6be7932",
+        "origin": "provider",
+        "kind": "answered",
+        "content": "{\"text\": \"42\", \"refs\": []}",
+        "time": "2026-12-08T19:16:18.863734+00:00"
+      },
+      {
+        "id": 67,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 9,
+        "turn_id": null,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "queued",
+        "content": "{\"queue_id\": 11, \"command\": \"ask\"}",
+        "time": "2026-12-08T19:16:18.900835+00:00"
+      },
+      {
+        "id": 68,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 10,
+        "turn_id": 9,
+        "request_id": null,
+        "origin": "owner",
+        "kind": "turn_started",
+        "content": "{\"input\": \"Synthetic exercise. Count from one to one thousand using digits separated by spaces.\", \"queue_id\": 11}",
+        "time": "2026-12-08T19:16:18.901363+00:00"
+      },
+      {
+        "id": 69,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 11,
+        "turn_id": 9,
+        "request_id": "304a7cf67be742a6bb6c6be8c4f872fd",
+        "origin": "core",
+        "kind": "dispatched",
+        "content": "{\"provider\": \"relay:88a52fddd75b455f8ad4ff49dcb588f6\", \"model\": \"mistral-nemo:contained-cpu\", \"device\": \"88a52fddd75b455f8ad4ff49dcb588f6\", \"scenario\": \"answer\"}",
+        "time": "2026-12-08T19:16:18.901537+00:00"
+      },
+      {
+        "id": 70,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 12,
+        "turn_id": 9,
+        "request_id": "304a7cf67be742a6bb6c6be8c4f872fd",
+        "origin": "provider",
+        "kind": "stream",
+        "content": "{\"text\": \"4\", \"sequence\": 1, \"provisional\": true}",
+        "time": "2026-12-08T19:16:30.247257+00:00"
+      },
+      {
+        "id": 71,
+        "session_id": 9,
+        "task_id": 9,
+        "sequence": 13,
+        "turn_id": 9,
+        "request_id": "304a7cf67be742a6bb6c6be8c4f872fd",
+        "origin": "core",
+        "kind": "paused",
+        "content": "{\"reason\": \"device_revoked\"}",
+        "time": "2026-12-08T19:16:30.351397+00:00"
+      }
+    ],
+    "audit": [
+      {
+        "id": 59,
+        "task_id": 9,
+        "event_id": 59,
+        "request_id": null,
+        "operation": "new",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:16:06.418623+00:00"
+      },
+      {
+        "id": 60,
+        "task_id": 9,
+        "event_id": 60,
+        "request_id": null,
+        "operation": "configured",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:16:06.419894+00:00"
+      },
+      {
+        "id": 61,
+        "task_id": 9,
+        "event_id": 61,
+        "request_id": null,
+        "operation": "queued",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:16:06.420600+00:00"
+      },
+      {
+        "id": 62,
+        "task_id": 9,
+        "event_id": 62,
+        "request_id": null,
+        "operation": "run",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:16:06.421010+00:00"
+      },
+      {
+        "id": 63,
+        "task_id": 9,
+        "event_id": 63,
+        "request_id": "30a6b0b9d01e4718a346200cd6be7932",
+        "operation": "dispatched",
+        "outcome": "accepted",
+        "reason_code": "dispatch_committed",
+        "time": "2026-12-08T19:16:06.421143+00:00"
+      },
+      {
+        "id": 64,
+        "task_id": 9,
+        "event_id": 64,
+        "request_id": "30a6b0b9d01e4718a346200cd6be7932",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:16:17.776812+00:00"
+      },
+      {
+        "id": 65,
+        "task_id": 9,
+        "event_id": 65,
+        "request_id": "30a6b0b9d01e4718a346200cd6be7932",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:16:17.897509+00:00"
+      },
+      {
+        "id": 66,
+        "task_id": 9,
+        "event_id": 66,
+        "request_id": "30a6b0b9d01e4718a346200cd6be7932",
+        "operation": "answer",
+        "outcome": "accepted",
+        "reason_code": "validated_answer",
+        "time": "2026-12-08T19:16:18.863779+00:00"
+      },
+      {
+        "id": 67,
+        "task_id": 9,
+        "event_id": 67,
+        "request_id": null,
+        "operation": "queued",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:16:18.900866+00:00"
+      },
+      {
+        "id": 68,
+        "task_id": 9,
+        "event_id": 68,
+        "request_id": null,
+        "operation": "ask",
+        "outcome": "accepted",
+        "reason_code": "owner_command",
+        "time": "2026-12-08T19:16:18.901390+00:00"
+      },
+      {
+        "id": 69,
+        "task_id": 9,
+        "event_id": 69,
+        "request_id": "304a7cf67be742a6bb6c6be8c4f872fd",
+        "operation": "dispatched",
+        "outcome": "accepted",
+        "reason_code": "dispatch_committed",
+        "time": "2026-12-08T19:16:18.901544+00:00"
+      },
+      {
+        "id": 70,
+        "task_id": 9,
+        "event_id": 70,
+        "request_id": "304a7cf67be742a6bb6c6be8c4f872fd",
+        "operation": "stream",
+        "outcome": "accepted",
+        "reason_code": "provisional_chunk",
+        "time": "2026-12-08T19:16:30.247333+00:00"
+      },
+      {
+        "id": 71,
+        "task_id": 9,
+        "event_id": 71,
+        "request_id": "304a7cf67be742a6bb6c6be8c4f872fd",
+        "operation": "answer",
+        "outcome": "denied",
+        "reason_code": "device_revoked",
+        "time": "2026-12-08T19:16:30.351472+00:00"
+      }
+    ],
+    "turns": [
+      {
+        "id": 8,
+        "task_id": 9,
+        "number": 1,
+        "input": "Synthetic exercise. Answer only with the number 42.",
+        "state": "waiting",
+        "remaining_calls": 11,
+        "deadline": 1796757666.420883,
+        "active_request_id": null
+      },
+      {
+        "id": 9,
+        "task_id": 9,
+        "number": 2,
+        "input": "Synthetic exercise. Count from one to one thousand using digits separated by spaces.",
+        "state": "paused",
+        "remaining_calls": 11,
+        "deadline": 1796757678.901238,
+        "active_request_id": null
+      }
+    ],
+    "requests": [
+      {
+        "id": "30a6b0b9d01e4718a346200cd6be7932",
+        "task_id": 9,
+        "turn_id": 8,
+        "revision": 2,
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "scenario": "answer",
+        "deadline": 1796757456.420883,
+        "status": "accepted",
+        "outcome": "answered",
+        "context_refs": "[]",
+        "created_at": 1796757366.420883,
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "stream_sequence": 2,
+        "stream_bytes": 2
+      },
+      {
+        "id": "304a7cf67be742a6bb6c6be8c4f872fd",
+        "task_id": 9,
+        "turn_id": 9,
+        "revision": 4,
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "scenario": "answer",
+        "deadline": 1796757468.901238,
+        "status": "invalidated",
+        "outcome": "device_revoked",
+        "context_refs": "[\"event-66\"]",
+        "created_at": 1796757378.901238,
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "stream_sequence": 1,
+        "stream_bytes": 1
+      }
+    ],
+    "queue": [
+      {
+        "id": 10,
+        "task_id": 9,
+        "command": "run",
+        "question": null,
+        "new_turn": 0,
+        "script": "answer",
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "state": "dispatched",
+        "request_id": "30a6b0b9d01e4718a346200cd6be7932",
+        "reason": null,
+        "created_at": 1796757366.4204779
+      },
+      {
+        "id": 11,
+        "task_id": 9,
+        "command": "ask",
+        "question": "Synthetic exercise. Count from one to one thousand using digits separated by spaces.",
+        "new_turn": 0,
+        "script": "answer",
+        "provider": "relay:88a52fddd75b455f8ad4ff49dcb588f6",
+        "model": "mistral-nemo:contained-cpu",
+        "device": "88a52fddd75b455f8ad4ff49dcb588f6",
+        "state": "dispatched",
+        "request_id": "304a7cf67be742a6bb6c6be8c4f872fd",
+        "reason": null,
+        "created_at": 1796757378.9006898
+      }
+    ]
+  }
+}
