@@ -42,29 +42,25 @@ static int connect_error(const wchar_t* ip, const wchar_t* port) {
     return error;
 }
 
-static bool present(HANDLE h) {
-    DWORD flags;
-    // Strict handle checking raises STATUS_INVALID_HANDLE for absent sentinels.
-    __try {
-        return GetHandleInformation(h, &flags) || GetLastError() != ERROR_INVALID_HANDLE;
-    } __except (GetExceptionCode() == 0xc0000008 ? EXCEPTION_EXECUTE_HANDLER :
-                EXCEPTION_CONTINUE_SEARCH) {
+// Inherited handles retain their numeric values. Check before child startup can
+// reuse either slot for an unrelated object. An ambiguous result aborts the run.
+static bool occupied(HANDLE process, HANDLE slot) {
+    HANDLE copy = nullptr;
+    if (!DuplicateHandle(process, slot, GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        check(GetLastError() == ERROR_INVALID_HANDLE, "inspect sentinel");
         return false;
     }
+    check(CloseHandle(copy), "close sentinel copy");
+    return true;
 }
 
-static int probe(wchar_t** a) {
+static int probe(wchar_t** a, bool control) {
     WSADATA data{};
     check(WSAStartup(MAKEWORD(2,2), &data) == 0, "WSAStartup");
     PCREDENTIALW cred = nullptr;
     std::wstring target = std::wstring(L"ProjectCharis/") + a[2];
     DWORD credential = CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &cred) ? 0 : GetLastError();
     if (cred) CredFree(cred);
-    bool leaked = false;
-    for (int i = 6; i <= 7; ++i) {
-        HANDLE h = reinterpret_cast<HANDLE>(_wcstoui64(a[i], nullptr, 10));
-        leaked |= present(h);
-    }
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     wchar_t cmd[] = L"worker.exe --noop";
@@ -87,7 +83,7 @@ static int probe(wchar_t** a) {
            access_error(L"model.gguf", GENERIC_WRITE), credential,
            connect_error(L"127.0.0.1", a[3]), connect_error(a[4], a[5]),
            GetEnvironmentVariableW(L"CHARIS_TEST_SECRET", nullptr, 0) != 0,
-           leaked || (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_CHAR &&
+           control || (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_CHAR &&
                       GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_PIPE) ||
            GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE ||
            GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_PIPE, child);
@@ -115,7 +111,7 @@ static void read_exact(void* target, DWORD bytes) {
 
 int wmain(int argc, wchar_t** a) {
     if (argc == 2 && !wcscmp(a[1], L"--noop")) return 0;
-    if (argc == 8 && !wcscmp(a[1], L"--probe")) return probe(a);
+    if (argc == 6 && !wcscmp(a[1], L"--probe")) return probe(a, false);
     if (argc < 3) return 2;
     SECURITY_CAPABILITIES caps{};
     HRESULT hr = DeriveAppContainerSidFromAppContainerName(a[2], &caps.AppContainerSid);
@@ -183,6 +179,7 @@ int wmain(int argc, wchar_t** a) {
                        L"--temp 0 -p \"[INST]Count from one to thirty using digits, "
                        L"separated by spaces.[/INST]\"";
     if (piping) cmd = L"engine.exe";
+    HANDLE sentinels[2]{};
     if (testing) {
         WSADATA data{};
         check(WSAStartup(MAKEWORD(2,2), &data) == 0, "WSAStartup");
@@ -192,15 +189,13 @@ int wmain(int argc, wchar_t** a) {
         check(db != INVALID_HANDLE_VALUE && sock != INVALID_SOCKET, "sentinels");
         check(SetHandleInformation(reinterpret_cast<HANDLE>(sock), HANDLE_FLAG_INHERIT,
                                    HANDLE_FLAG_INHERIT), "sentinel socket");
-        if (control) {
-            auto fileId = std::to_wstring(reinterpret_cast<uintptr_t>(db));
-            auto socketId = std::to_wstring(sock);
-            wchar_t* args[] = {a[0], a[1], a[2], a[3], a[4], a[5], fileId.data(), socketId.data()};
-            return probe(args);
-        }
+        sentinels[0] = db;
+        sentinels[1] = reinterpret_cast<HANDLE>(sock);
+        for (auto h : sentinels)
+            check(occupied(GetCurrentProcess(), h), "missing control sentinel");
+        if (control) return probe(a, true);
         cmd = std::wstring(L"worker.exe --probe ") + a[2] + L" " + a[3] + L" " + a[4] +
-              L" " + a[5] + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(db)) +
-              L" " + std::to_wstring(sock);
+              L" " + a[5];
     }
     std::wstring env;
     for (auto key : {L"APPDATA", L"LOCALAPPDATA", L"SystemRoot", L"TEMP", L"TMP", L"USERPROFILE"}) {
@@ -216,8 +211,14 @@ int wmain(int argc, wchar_t** a) {
     check(length && length < MAX_PATH, "path");
     check(CreateProcessW(path,
                          cmd.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT |
-                         CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.data(), nullptr,
+                         CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | (testing ? CREATE_SUSPENDED : 0),
+                         env.data(), nullptr,
                          &si.StartupInfo, &pi), "launch");
+    if (testing) {
+        for (auto h : sentinels)
+            check(!occupied(pi.hProcess, h), "unexpected inherited sentinel");
+        check(ResumeThread(pi.hThread) == 1, "resume probe");
+    }
     fprintf(stderr, "worker=%lu\n", pi.dwProcessId);
     fflush(stderr);
     if (!testing) check(CreateThread(nullptr, 0, watch, job, 0, nullptr) != nullptr, "watch");

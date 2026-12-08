@@ -72,6 +72,7 @@ sys.stdout.buffer.write(bytes([172]))
         with tempfile.TemporaryDirectory() as tmp:
             adapter = object.__new__(cpu.Contained)
             adapter.runtime = Path(tmp)
+            adapter.report = None
             files = {"model.gguf": cpu.WEIGHTS, "engine.exe": "initial"}
             with patch.object(cpu, "os_build", return_value="a") as os_build, \
                     patch.object(cpu, "environment", return_value={"TEMP": "x"}) as env, \

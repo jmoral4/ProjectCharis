@@ -13,7 +13,7 @@ from charis.store import Store, StoreError
 
 class PrivateAdmissionTests(unittest.IsolatedAsyncioTestCase):
     async def test_inventory_claims_cannot_authorize_main_or_reviewer(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             service = CoreService(store)
             task = service.core.new("PRIVATE_CANARY")
             for name in ("local-openai", "relay:unverified-device", "unknown-adapter"):
@@ -29,7 +29,7 @@ class PrivateAdmissionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(service.core.chat(task)["session"]["provider"], "scripted")
 
     async def test_dispatch_rechecks_private_gate_before_charge_or_network(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             service = CoreService(store)
             task = service.core.new("PRIVATE_CANARY")
             # Simulate an old placement persisted by a future/older client.
@@ -46,6 +46,7 @@ class PrivateAdmissionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(service.core.show(task)["requests"], [])
             self.assertFalse(service.jobs)
 
+    @unittest.skipIf(os.name == "nt", "Windows filenames cannot contain newlines")
     def test_policy_rejects_injection_and_environment_is_fixed(self):
         with tempfile.TemporaryDirectory() as directory:
             malicious = Path(directory) / 'file\n(allow default)'

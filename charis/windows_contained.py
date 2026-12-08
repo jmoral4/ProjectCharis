@@ -2,6 +2,7 @@
 import codecs
 from contextlib import contextmanager, ExitStack
 import ctypes
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -18,11 +19,15 @@ import time
 import uuid
 
 from .provider import MAX_MESSAGE_BYTES, OutputLimitExceeded, ProviderError, encode_request
-from .wire import decode
+from .wire import decode, ProtocolError
 
 MODEL = "mistral-nemo:contained-cpu"
 WEIGHTS = "b559938ab7a0392fc9ea9675b82280f2a15669ec3e0e0fc491c9cb0a7681cf94"
 PREFIX = "windows-contained:"
+PROBES = frozenset(("host_canary", "core_database", "policy_write", "weights_write",
+                    "credentials", "loopback_network", "external_network", "descendants",
+                    "environment", "descriptors", "cancellation", "host_death", "inference"))
+MAX_AGE = timedelta(hours=24)
 ENV = ("APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP", "USERPROFILE")
 POLICY = {"argv": ["worker.exe", "--pipe", "<fresh-profile>"], "child": ["engine.exe"],
           "context": 8192, "tokens": 512, "threads": 4, "sampler": "greedy",
@@ -30,10 +35,51 @@ POLICY = {"argv": ["worker.exe", "--pipe", "<fresh-profile>"], "child": ["engine
           "job": "one process, kill-on-close", "runtime": "staged RX", "env": ENV}
 
 
-def validate_endpoint(endpoint, model):
+def validate_endpoint(endpoint, model, *, diagnostic=False):
+    pattern = PREFIX + r"[0-9a-f]{64}" + ("" if diagnostic else r":[0-9a-f]{64}")
     if (os.name != "nt" or model != MODEL or not isinstance(endpoint, str)
-            or not re.fullmatch(PREFIX + "[0-9a-f]{64}", endpoint)):
+            or not re.fullmatch(pattern, endpoint)):
         raise ProviderError("Invalid contained CPU binding")
+
+
+def report_binding(manifest):
+    files = manifest["runtime_files"]
+    return dict(executable_sha256=files["engine.exe"], model_sha256=files["model.gguf"],
+                policy_sha256=manifest["policy_sha256"], os_version=manifest["os_version"],
+                launch_sha256=fingerprint(manifest))
+
+
+def check_report(path, endpoint):
+    """Check the exact owner-pinned diagnostic. This is never remote authority."""
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536 or endpoint.rsplit(":", 1)[-1] != hashlib.sha256(raw).hexdigest():
+            raise ValueError()
+        report = decode(raw)
+        manifest = report["manifest"]
+        probes = report["probes"]
+        completed = datetime.fromisoformat(report["completed_at"])
+        if (set(report) != {"v", "platform", "private_eligible", "probes", "completed_at",
+                            "manifest", "policy", "validator_sha256", "binding"}
+                or completed.utcoffset() != timedelta(0)
+                or not timedelta(0) <= datetime.now(timezone.utc) - completed < MAX_AGE
+                or type(report["v"]) is not int or report["v"] != 1
+                or report["platform"] != "windows" or report["private_eligible"] is not False
+                or not re.fullmatch("[0-9a-f]{64}", report["validator_sha256"])
+                or fingerprint(report["policy"]) != fingerprint(POLICY)
+                or manifest["policy_sha256"] != fingerprint(POLICY)
+                or manifest["adapter_sha256"] != adapter_digest()
+                or manifest["os_version"] != os_build()
+                or manifest["environment_sha256"] != fingerprint(environment())
+                or manifest["model"] != MODEL or manifest["runtime_files"]["model.gguf"] != WEIGHTS
+                or report["binding"] != report_binding(manifest)
+                or endpoint.rsplit(":", 1)[0] != PREFIX + fingerprint(manifest)
+                or type(probes) is not dict or probes.keys() != PROBES
+                or any(p["status"] != "pass" for p in probes.values())):
+            raise ValueError()
+    except (OSError, ProtocolError, KeyError, TypeError, ValueError, OverflowError):
+        raise ProviderError("Missing, changed or invalid Windows containment evidence") from None
 
 
 def fingerprint(value):
@@ -51,13 +97,16 @@ def os_build():
         return f"{platform.version()}.{winreg.QueryValueEx(key, 'UBR')[0]}"
 
 
+def adapter_digest():
+    return hashlib.sha256(__loader__.get_data(__file__)).hexdigest()
+
+
 def binding(files):
     if files.get("model.gguf") != WEIGHTS:
         raise ProviderError("Unexpected model digest")
-    source = __loader__.get_data(__file__)
     return {"runtime_files": files, "policy_sha256": fingerprint(POLICY),
             "os_version": os_build(), "environment_sha256": fingerprint(environment()),
-            "adapter_sha256": hashlib.sha256(source).hexdigest(), "model": MODEL}
+            "adapter_sha256": adapter_digest(), "model": MODEL}
 
 
 def inspect(build, model):
@@ -127,8 +176,11 @@ def profile(name):
 
 
 @contextmanager
-def managed(build, model, endpoint):
-    validate_endpoint(endpoint, MODEL)
+def managed(build, model, endpoint, *, report=None):
+    # Only the local diagnostic runs before a report exists. Relay refuses that adapter.
+    validate_endpoint(endpoint, MODEL, diagnostic=report is None)
+    if report is not None:
+        check_report(report, endpoint)
     files = source_files(build, model)
     name = "Charis.Test." + uuid.uuid4().hex
     with profile(name), tempfile.TemporaryDirectory(prefix="charis-contained-") as tmp:
@@ -137,7 +189,7 @@ def managed(build, model, endpoint):
         for file, original in files.items():
             shutil.copyfile(original, runtime / file)
         (runtime / "policy").write_bytes(json.dumps(POLICY, sort_keys=True).encode())
-        adapter = Contained(runtime, name, endpoint)
+        adapter = Contained(runtime, name, endpoint, report)
         with adapter.verified(None):
             sid = subprocess.check_output([runtime / "worker.exe", "--sid", name],
                                           env=environment(), cwd=runtime, text=True, timeout=5).strip()
@@ -189,8 +241,9 @@ def answer(request, raw):
 
 
 class Contained:
-    def __init__(self, runtime, name, endpoint):
+    def __init__(self, runtime, name, endpoint, report):
         self.runtime, self.name, self.endpoint = runtime, name, endpoint
+        self.report = report
         self.snapshot = self.metadata()
 
     def metadata(self):
@@ -204,12 +257,18 @@ class Contained:
         with ExitStack() as stack:
             files = {p.name: p for p in self.runtime.iterdir()}
             current = binding(hash_files(files, cancel, stack))
-            if PREFIX + fingerprint(current) != self.endpoint:
+            launch = self.endpoint
+            if self.report is not None:
+                check_report(self.report, self.endpoint)
+                launch = self.endpoint.rsplit(":", 1)[0]
+            if PREFIX + fingerprint(current) != launch:
                 raise ProviderError("Contained runtime binding changed")
             yield current
 
     def inventory(self):
         # Cold-start capacity. A full digest check also runs before every launch.
+        if self.report is not None:
+            check_report(self.report, self.endpoint)
         return self.metadata() == self.snapshot, POLICY["context"]
 
     def cancel(self, request_id):
@@ -217,16 +276,21 @@ class Contained:
         pass
 
     def complete(self, payload, *, model, cancel, on_chunk):
-        validate_endpoint(self.endpoint, model)
+        validate_endpoint(self.endpoint, model, diagnostic=self.report is None)
         request, frame = prompt(payload)
-        with self.verified(cancel):
+        with self.verified(cancel) as current:
+            env = environment()
+            if fingerprint(env) != current["environment_sha256"]:
+                raise ProviderError("Contained environment changed")
             if cancel.is_set():
                 raise ProviderError("Cancelled")
             with subprocess.Popen([self.runtime / "worker.exe", "--pipe", self.name],
-                                  cwd=self.runtime, env=environment(), stdin=subprocess.PIPE,
+                                  cwd=self.runtime, env=env, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   creationflags=subprocess.CREATE_NO_WINDOW) as host:
                 try:
+                    if self.report is not None:
+                        check_report(self.report, self.endpoint)
                     raw = collect(host, frame, cancel, None if "work" in request else on_chunk)
                 finally:
                     if host.poll() is None:
@@ -234,6 +298,8 @@ class Contained:
                         host.wait()
         if cancel.is_set():
             raise ProviderError("Cancelled")
+        if self.report is not None:
+            check_report(self.report, self.endpoint)
         return answer(request, raw)
 
 

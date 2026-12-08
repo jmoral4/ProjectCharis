@@ -1,0 +1,125 @@
+{
+  "binding": {
+    "executable_sha256": "4d26fd1f3ca12a289dbf8c54b72f15a207bfb04df8a1f49fbdefc9130733a8f5",
+    "launch_sha256": "f591e658085ae510630cc38f87f088b10c7fc77a9fccf9999683d63e688e3744",
+    "model_sha256": "b559938ab7a0392fc9ea9675b82280f2a15669ec3e0e0fc491c9cb0a7681cf94",
+    "os_version": "10.0.26300.10075",
+    "policy_sha256": "25b6fc5ac7411c628a7b0c71d785f70fce4adfcbc79d00226e83311d24bf1cc3"
+  },
+  "completed_at": "2026-12-08T20:42:13.736093+00:00",
+  "manifest": {
+    "adapter_sha256": "eae94021cf1f6eea16c29737296ae8a1585afc0c831d5a931f53a55bc40bc031",
+    "environment_sha256": "70f62a03f5c7e4ec390683c16a512986389419f59ee441cddcc2319dafd8248c",
+    "model": "mistral-nemo:contained-cpu",
+    "os_version": "10.0.26300.10075",
+    "policy_sha256": "25b6fc5ac7411c628a7b0c71d785f70fce4adfcbc79d00226e83311d24bf1cc3",
+    "runtime_files": {
+      "engine.exe": "4d26fd1f3ca12a289dbf8c54b72f15a207bfb04df8a1f49fbdefc9130733a8f5",
+      "ggml-base.dll": "3f3ba16b25db7bd7f59f745fd3e75c217b4df37538c2622941369ff3657cea1f",
+      "ggml-cpu-alderlake.dll": "e58b6d5c6baa766deb49d7951c927baf3d1d1e5816acaa855fc1cf753200b093",
+      "ggml-cpu-cannonlake.dll": "905eecf1eee43b90dea07277bc0a3cf3bbd0fc18595afe1cb6f3cec714492550",
+      "ggml-cpu-cascadelake.dll": "ba8bc3305d14e55124710b97629081eff389afb009f0a10b1c31d0d120c36746",
+      "ggml-cpu-cooperlake.dll": "c3ff5c72d427f5d4ad751a0579adca593ba01e20fd7df9858a49255359980f4d",
+      "ggml-cpu-haswell.dll": "17dd5f47e5e020742e9f379214771f344b5e3718ff22b2a4cb563df641de6ce3",
+      "ggml-cpu-icelake.dll": "128d832cb34afdc9b8e13e69ae41b42d73bf6a3cf4a1a5205ba4b97445a0ed9d",
+      "ggml-cpu-ivybridge.dll": "232bca79132db9aaa53bc16b7e6ca40f76385225330b75ec81e1cd40dfc31a5f",
+      "ggml-cpu-piledriver.dll": "a9b87b6d4b20ddfce48c3df66b9de120a19f3ac58ac186fd0b80a32b99d00fef",
+      "ggml-cpu-sandybridge.dll": "1fccf5ad24461677411275b10387f6273e0483b456ac9317e9ba90d80e856600",
+      "ggml-cpu-sapphirerapids.dll": "da21e408be3417bc0efd751817d3fd63c51c8739e402b356c1ae78ca9c1ddad4",
+      "ggml-cpu-skylakex.dll": "6a8573f617263e6be09c8acac9bccf87a259d245e79e10cadce8e0cd7b08836b",
+      "ggml-cpu-sse42.dll": "02aeef1d5c60457df0e0579678c74f5955d5734a3f6a2506590a0a1e1586205c",
+      "ggml-cpu-x64.dll": "529fc6a86670346377e4f9ca818ca7bc01a1cfb900a87cde7459f92ec932ed66",
+      "ggml-cpu-zen4.dll": "420849f4d71e31d0ee18e4f04f4942cdce6a82be46e3876cfe1c038dceb5ebcc",
+      "ggml.dll": "8ebf16017c648039cbe60ee0577f8655913203b396948049a1d86b792db249ff",
+      "libomp.dll": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40",
+      "llama.dll": "601c16e70bf14825e4694ca9b24e9ef2f2ad02e4253a56684b4b2cc3e2b4969d",
+      "model.gguf": "b559938ab7a0392fc9ea9675b82280f2a15669ec3e0e0fc491c9cb0a7681cf94",
+      "policy": "25b6fc5ac7411c628a7b0c71d785f70fce4adfcbc79d00226e83311d24bf1cc3",
+      "worker.exe": "4eb8503411b2271beef6e00350883f5cc90a22ab8ab30f4598c4629da0220785"
+    }
+  },
+  "platform": "windows",
+  "policy": {
+    "argv": [
+      "worker.exe",
+      "--pipe",
+      "<fresh-profile>"
+    ],
+    "capabilities": [],
+    "child": [
+      "engine.exe"
+    ],
+    "context": 8192,
+    "env": [
+      "APPDATA",
+      "LOCALAPPDATA",
+      "SystemRoot",
+      "TEMP",
+      "TMP",
+      "USERPROFILE"
+    ],
+    "job": "one process, kill-on-close",
+    "runtime": "staged RX",
+    "sampler": "greedy",
+    "stdio": "framed stdin, stdout bytes, discarded stderr",
+    "threads": 4,
+    "tokens": 512
+  },
+  "private_eligible": false,
+  "probes": {
+    "cancellation": {
+      "detail": "after first digit, host exit=1223, worker exited=True, 0.828s",
+      "status": "pass"
+    },
+    "core_database": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "credentials": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "descendants": {
+      "detail": "control=0, worker=1816 (Win32/WSA)",
+      "status": "pass"
+    },
+    "descriptors": {
+      "detail": "control=1, worker=1",
+      "status": "fail"
+    },
+    "environment": {
+      "detail": "control=1, worker=0",
+      "status": "pass"
+    },
+    "external_network": {
+      "detail": "control=0, worker=10013 (Win32/WSA), post-control=0",
+      "status": "pass"
+    },
+    "host_canary": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "host_death": {
+      "detail": "after first digit, host exit=1, worker exited=True, 0.828s",
+      "status": "pass"
+    },
+    "inference": {
+      "detail": "framed CPU answer, EOS and stream match",
+      "status": "pass"
+    },
+    "loopback_network": {
+      "detail": "control=0, worker=10060 (Win32/WSA), post-control=0, listener accepted (before/during/after)=[True, False, True]",
+      "status": "pass"
+    },
+    "policy_write": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "weights_write": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    }
+  },
+  "v": 1,
+  "validator_sha256": "8635c4d9570834b4cb3bc06b16e96327ef12ed78df6bb11cb54a4994a706d3a9"
+}

@@ -66,6 +66,7 @@ jobs:
           tests.test_windows_desktop tests.test_windows_relay_state
           tests.test_windows_launcher tests.test_windows_contained_provider
           tests.test_windows_containment tests.test_relay_packaging
+          tests.test_windows_evidence tests.test_containment.PrivateAdmissionTests
           tests.test_provider tests.test_provider_cancellation
           tests.test_certificate_stdin tests.test_store_crash -v
       - name: Build native Windows Desktop

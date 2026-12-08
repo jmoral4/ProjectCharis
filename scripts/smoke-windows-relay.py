@@ -91,8 +91,16 @@ async def smoke(root, db, args):
         require(mesh.devices()[0]["state"] == "pending", "Unexpected approval")
         require((await run("status"))["device"] == device, "Status mismatch")
         mesh.approve(device, joined["fingerprint"])
-        extra = (["--runtime", str(ROOT / "relay/dist/containment"), "--gguf", str(args.gguf.resolve())]
+        extra = (["--runtime", str(ROOT / "relay/dist/containment"), "--gguf", str(args.gguf.resolve()),
+                  "--report", str(args.report.resolve())]
                  if args.contained else [])
+        if args.contained:
+            changed = root / "changed-report.json"
+            changed.write_bytes(args.report.read_bytes() + b" ")
+            await run("serve", "--stop-on-eof", *extra[:-2], success=False)
+            await run("serve", "--stop-on-eof", *extra[:-1], str(changed), success=False)
+            require(not mesh.devices()[0]["connected"], "Invalid evidence reached Mesh")
+            print("Missing and altered reports rejected before connection", flush=True)
         server = await asyncio.create_subprocess_exec(*command, "serve", "--stop-on-eof", *extra,
                                                       stdin=asyncio.subprocess.PIPE, cwd=root)
         await asyncio.wait_for(ready.wait(), 90 if args.contained else 15)
@@ -176,11 +184,12 @@ if __name__ == "__main__":
     parser.add_argument("--model", required=True)
     parser.add_argument("--contained", help="Pinned windows-contained endpoint from local validation")
     parser.add_argument("--gguf", type=Path)
+    parser.add_argument("--report", type=Path)
     parser.add_argument("--loaded", action="store_true", help="Expect loaded and run storage fixture")
     options = parser.parse_args()
-    if options.contained or options.gguf:
-        if not options.contained or not options.gguf or options.loaded or options.model != cpu.MODEL:
-            parser.error("Use --contained with --gguf, contained CPU model and no --loaded")
+    if options.contained or options.gguf or options.report:
+        if not all((options.contained, options.gguf, options.report)) or options.loaded or options.model != cpu.MODEL:
+            parser.error("Use --contained with --gguf, --report, contained CPU model and no --loaded")
     if os.name != "nt" or not 1 <= options.port <= 65535:
         parser.error("Requires Windows and a valid loopback port")
     with tempfile.TemporaryDirectory() as temp, closing(sqlite3.connect(":memory:")) as conn:

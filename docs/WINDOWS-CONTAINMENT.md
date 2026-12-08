@@ -96,6 +96,20 @@ The HTTP provider retains its resident-model requirement. This adapter
 advertises `loaded=false` and `ready=true` for an available cold start.
 Neither flag grants authority to handle private data.
 
+The [first report from the pairing-pin change](evidence/2026-12-08-containment/windows-before-handle-check.json)
+failed the descriptor probe. The validator exited 1 and emitted no endpoint.
+The old check combined standard stream types and numeric handle slots sampled
+after child initialization. It could not distinguish slot reuse from a leak.
+The exact cause of that observation is unknown.
+
+The diagnostic launcher now confirms both inheritable sentinels in the parent,
+starts the probe suspended, and checks the database and socket slots in the
+child with `DuplicateHandle`. Only two invalid handles permit resume. Any
+occupied slot or inspection error aborts validation. The child checks its
+standard streams separately. Ordinary inference starts normally. A disposable
+fault build that added both synthetic handles to the inheritance list exited
+125 before resume. The normal build passed the same local check.
+
 Use the same b13077 CPU archive and Mistral Nemo layer described above.
 Build worker.exe as above. From the matching llama.cpp b13077 source,
 copy include/llama.h and ggml/include/{ggml,ggml-alloc,ggml-backend,
@@ -109,14 +123,18 @@ python scripts\build-relay.py
 ```
 
 Review the new report and require a zero validator exit. Use its printed
-`windows-contained:<launch_sha256>` as the local pairing endpoint.
+`windows-contained:<launch_sha256>:<report_sha256>` as the local pairing endpoint.
+The second digest covers the exact report bytes, including whitespace. Keep
+the file in a trusted local directory. Older single-digest pairings must be
+retired and paired again after validation. The original recorded report
+documents an earlier adapter and cannot authorize this build.
 Use a fresh owner-only state directory, trusted matching Core and a private
 invitation via stdin as in [Windows pairing](WINDOWS-RELAY.md). Supply
 the verified Core IP, endpoint and paths locally. In PowerShell, for example,
 
 ```powershell
 Get-Content -Raw -LiteralPath $invitePath | python scripts/windows-relay.py --state-dir $state join --core $coreIp --label WinCPU --endpoint $endpoint --model mistral-nemo:contained-cpu
-python scripts/windows-relay.py --state-dir $state serve --runtime relay/dist/containment --gguf $gguf
+python scripts/windows-relay.py --state-dir $state serve --runtime relay/dist/containment --gguf $gguf --report relay/dist/containment/adapter.json
 ```
 
 Independently compare fingerprints, approve at Core, and use bundled synthetic
@@ -144,9 +162,31 @@ answer with the original excerpt reference. Parent delegation and synthesis
 are left to Core's main provider. A cancelled request cannot commit its
 partial text. The local journal stores only attempt IDs and states.
 
-This local pairing pin is an operator choice. The digest is unsigned and
-does not attest the host to Core. The current protocol has no per-dispatch
-private disclosure grant or remote attestation. Keep private use disabled.
+### Evidence lifetime and Core contract
+
+The experimental Relay accepts a UTC completion time less than 24 hours old
+and rejects future timestamps. It requires all 13 adapter probes to pass.
+It checks the report before staging, during inventory, after hashing the
+locked runtime, before writing the prompt and before returning a final answer.
+Removal or expiry can suppress a result after provisional chunks have streamed.
+Revalidate and re-pair to renew the report. The validator alone uses the
+single-digest diagnostic path to create evidence. Relay rejects that path.
+
+These checks protect an operator's local selection. The report is unsigned,
+its validator hash is recorded for review, and local clock and operator
+integrity are assumed. Protocol 3 carries neither the pins nor a private
+authorization. **Core must keep remote private dispatch disabled.** Relay
+receives a payload before it can reject a launch and cannot determine from
+the payload whether Core was authorized to disclose it.
+
+For future integration, Core must independently trust and persist a binding
+to the approved device and certificate, exact model, launch and report digests,
+and evidence expiry. Check it against the authenticated connection and a
+fresh runtime proof before sending any private bytes. Require a separate
+owner grant covering the session, role, destination and exact outgoing
+material. Recheck queued work and retries. Reject changed bindings, revoked
+grants and stale attempts, including late results. Never derive this decision
+from inventory, a Relay-supplied report or a successful synthetic answer.
 
 ### Disposable loopback validation
 
@@ -155,10 +195,14 @@ validated endpoint. This uses a real TLS Mesh and packaged Relay with an
 in-memory test scheduler. It needs no Mac host or externally shared invite.
 
 ```powershell
-python scripts/smoke-windows-relay.py --contained $endpoint --model mistral-nemo:contained-cpu --gguf $gguf
+python scripts/smoke-windows-relay.py --contained $endpoint --model mistral-nemo:contained-cpu --gguf $gguf --report relay/dist/containment/adapter.json
 ```
 
-The Windows run rejected a mismatched certificate pin, paired with the
+The [8 December rerun](evidence/2026-12-08-containment/windows-pinned-adapter.json)
+passed all 13 probes. The Mac listener observed exactly the two expected
+control connections and closed. The packaged Relay rejected missing and
+byte-altered reports before connecting. The disposable loopback run
+rejected a mismatched certificate pin, paired with the
 correct one, reported 8192 tokens with cold-start readiness and returned
 the exact synthetic answer 42 with matching streamed text. The peer
 cancelled a second request during generation. After reconnect, the worker

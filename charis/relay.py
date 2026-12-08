@@ -95,7 +95,8 @@ class Relay:
         endpoint = self.config["endpoint"]
         if isinstance(endpoint, str) and endpoint.startswith(cpu.PREFIX):
             cpu.validate_endpoint(endpoint, self.config["model"])
-            if not isinstance(contained, cpu.Contained) or contained.endpoint != endpoint:
+            if (not isinstance(contained, cpu.Contained) or contained.endpoint != endpoint
+                    or contained.report is None):
                 raise StoreError("Paired contained runtime required")
             self.adapter = contained
         elif contained is not None:
@@ -291,6 +292,7 @@ def main(argv=None):
     serving = commands.add_parser("serve")
     serving.add_argument("--runtime", type=Path, help="Opt-in Windows CPU build directory")
     serving.add_argument("--gguf", type=Path, help="Owner-selected local Mistral Nemo weights")
+    serving.add_argument("--report", type=Path, help="Pinned Windows CPU adapter validation report")
     serving.add_argument("--stop-on-eof", action="store_true", help="Stop on a supervisor stdin byte or EOF")
     commands.add_parser("disconnect", help="remove local credential; revoke at Core separately")
     args = parser.parse_args(argv)
@@ -307,12 +309,12 @@ def main(argv=None):
                 if len(raw) > 65536: raise StoreError("Invitation exceeds limit")
                 result = asyncio.run(join(state, decode(raw), str(args.core), args.label, args.endpoint, args.model))
             elif args.command == "serve":
-                if args.runtime or args.gguf:
-                    if not args.runtime or not args.gguf:
-                        raise StoreError("Contained runtime and weights required")
+                if args.runtime or args.gguf or args.report:
+                    if not args.runtime or not args.gguf or not args.report:
+                        raise StoreError("Contained runtime, weights and report required")
                     config = read_json(state / "relay.json")
                     cpu.validate_endpoint(config.get("endpoint"), config.get("model"))
-                    with cpu.managed(args.runtime, args.gguf, config["endpoint"]) as adapter:
+                    with cpu.managed(args.runtime, args.gguf, config["endpoint"], report=args.report) as adapter:
                         asyncio.run(supervised(Relay(state, contained=adapter), args.stop_on_eof))
                 else:
                     asyncio.run(supervised(Relay(state), args.stop_on_eof))

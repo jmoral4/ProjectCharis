@@ -250,16 +250,18 @@ def validate_adapter(args):
               and value["text"] == "".join(chunks) and value["text"].strip() == "42")
         probes["inference"] = result("pass" if ok else "fail", "framed CPU answer, EOS and stream match")
         print("inference", probes["inference"], flush=True)
-        files = manifest["runtime_files"]
         report = dict(v=1, platform="windows", private_eligible=False, probes=probes,
                       completed_at=datetime.now(timezone.utc).isoformat(), manifest=manifest,
                       policy=cpu.POLICY, validator_sha256=digest(Path(__file__)),
-                      binding=dict(executable_sha256=files["engine.exe"], model_sha256=files["model.gguf"],
-                                   policy_sha256=manifest["policy_sha256"], os_version=manifest["os_version"],
-                                   launch_sha256=cpu.fingerprint(manifest)))
-    args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+                      binding=cpu.report_binding(manifest))
+    raw = (json.dumps(report, indent=2, sort_keys=True) + "\n").encode()
+    args.report.write_bytes(raw)
+    if probes.keys() != cpu.PROBES or any(item["status"] != "pass" for item in probes.values()):
+        return 1
+    endpoint += ":" + hashlib.sha256(raw).hexdigest()
+    cpu.check_report(args.report, endpoint)
     print(endpoint)
-    return int(any(item["status"] != "pass" for item in probes.values()))
+    return 0
 
 
 def main():
