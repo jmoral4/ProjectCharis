@@ -66,6 +66,7 @@ def exercise(state, device, model, report, *, fingerprint, runtime):
     require(entry["model"] == model and entry["loaded"] is False and entry["synthetic_only"], "Wrong contained inventory")
     require(set(entry["roles"]) == {"answer", "reviewer"}, "Wrong contained work roles")
     require(model == MODEL, "Unexpected model")
+    trust = command("trust_host", device=device, fingerprint=fingerprint, runtime=runtime)
     for role in ("answer", "reviewer"):
         command("pin_runtime", device=device, fingerprint=fingerprint, runtime=runtime, role=role)
     report["checks"]["managed_inventory"] = "pass"
@@ -74,6 +75,7 @@ def exercise(state, device, model, report, *, fingerprint, runtime):
         rid, item = wait_for_disclosure(command, task)
         require(item["synthetic_only"] is True and item["state"] == "pending"
                 and item["task_id"] == task and item["request_id"] == rid
+                and item["host_decision"] == trust["host_decision"]
                 and item["device"] == device and item["model"] == model
                 and item["fingerprint"] == fingerprint and item["runtime"] == runtime
                 and item["role"] == role, "Unexpected disclosure destination")

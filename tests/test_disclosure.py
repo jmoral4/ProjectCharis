@@ -1,5 +1,6 @@
 """Exercise the real owner handlers, SQLite, mutually authenticated Mesh and Relay."""
 import asyncio
+from dataclasses import replace
 import json
 import threading
 import unittest
@@ -82,8 +83,92 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         await test_mesh.until(lambda: self.placement["provider"] in self.service.registry.entries)
         self.dispatch = self.service.dispatch
         self.grants = self.service.mesh.disclosures
+        self.host = {key: self.pin[key] for key in ("device", "fingerprint", "runtime")}
+
+    async def test_pairing_and_runtime_pin_do_not_establish_host_trust(self):
+        self.dispatch("pin_runtime", self.pin)
+        task = self.dispatch("new_demo", {"fixture_id": "containment"})
+        self.dispatch("configure", dict(task_id=task, **self.placement))
+        for key in ("fingerprint", "runtime", "device"):
+            with self.assertRaises(StoreError):
+                self.dispatch("trust_host", {**self.host, key: "0" * 64})
+        with self.assertRaisesRegex(StoreError, "host trust"):
+            self.dispatch("run", {"task_id": task})
+        saved = self.service.core.show(task)
+        self.assertFalse(saved["queue"] or saved["requests"] or saved["turns"])
+        self.assertFalse(self.frames or self.adapter.checked.is_set())
+
+    async def test_withdraw_host_during_receipt_invalidates_queued_and_active(self):
+        self.adapter.release.clear()
+        task, rid, item = await self.start()
+        self.assertEqual(item["host_decision"], self.grants.hosts[self.device].decision)
+        with self.assertRaises(StoreError):
+            self.dispatch("trust_host", self.host)
+        self.grants.approve(rid, item["scope"])
+        await test_mesh.until(self.adapter.checked.is_set)
+        queued = self.dispatch("new_demo", {"fixture_id": "containment"})
+        self.dispatch("configure", dict(task_id=queued, **self.placement))
+        self.assertEqual(self.dispatch("run", {"task_id": queued})["admission"], "pending")
+        self.dispatch("untrust_host", {"device": self.device})
+        self.adapter.release.set()
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertEqual(self.service.core._request(rid)["status"], "invalidated")
+        self.assertEqual(self.service.core.status(task)["state"], "paused")
+        self.assertEqual(self.grants.preview(rid)["state"], "invalidated")
+        saved = self.service.core.show(queued)
+        self.assertEqual(saved["queue"][0]["reason"], "host_trust_removed")
+        self.assertFalse(saved["requests"] or self.frames or self.adapter.received)
+        self.assertFalse(self.grants.hosts or self.grants.pins)
+        self.assertEqual(self.service.mesh.allowed(self.device)["state"], "approved")
+
+    async def test_expiry_after_grant_commit_still_blocks_bytes(self):
+        task, rid, item = await self.start()
+        consume = self.grants.consume
+        def expire(*args):
+            consume(*args)
+            self.grants.hosts[self.device] = replace(self.grants.hosts[self.device], expires=0)
+        self.enterContext(patch.object(self.grants, "consume", expire))
+        self.grants.approve(rid, item["scope"])
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertEqual(self.grants.preview(rid)["state"], "consumed")
+        self.assertFalse(self.frames or self.adapter.received)
+
+    async def test_host_status_and_sleep_expiry_before_approval(self):
+        task, rid, item = await self.start()
+        lookup = {"device": self.device}
+        status = self.dispatch("host_status", lookup)
+        self.assertTrue(status["trusted"] and status["synthetic_only"])
+        self.assertEqual(status["host_decision"], item["host_decision"])
+        self.grants.hosts[self.device] = replace(self.grants.hosts[self.device], wall_expires=0)
+        self.assertFalse(self.dispatch("host_status", lookup)["trusted"])
+        with self.assertRaisesRegex(StoreError, "host trust"):
+            self.grants.approve(rid, item["scope"])
+        self.dispatch("cancel", {"task_id": task})
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertFalse(self.frames or self.adapter.checked.is_set() or self.audit(rid))
+
+    async def test_changed_inventory_forgets_idle_host(self):
+        self.dispatch("trust_host", self.host)
+        self.dispatch("pin_runtime", self.pin)
+        await self.relay.send(message("managed_inventory", revision=2, model=cpu.MODEL,
+                                      ready=True, loaded=False, roles=["answer"],
+                                      runtime="b" * 64, context_tokens=8192))
+        await test_mesh.until(lambda: not self.grants.hosts)
+        self.assertFalse(self.grants.pins or self.frames)
+
+    async def test_renewal_clears_role_pins_and_restart_forgets_trust(self):
+        first = self.dispatch("trust_host", self.host)
+        for role in ("answer", "reviewer"):
+            self.dispatch("pin_runtime", dict(self.pin, role=role))
+        second = self.dispatch("trust_host", self.host)
+        self.assertNotEqual(first["host_decision"], second["host_decision"])
+        self.assertFalse(self.grants.pins)
+        self.assertFalse(type(self.grants)(self.service.mesh).hosts)
+        self.service.mesh.revoke(self.device)
+        self.assertFalse(self.grants.hosts)
 
     async def start(self):
+        self.dispatch("trust_host", self.host)
         self.dispatch("pin_runtime", self.pin)
         task = self.dispatch("new_demo", {"fixture_id": "containment"})
         self.dispatch("configure", dict(task_id=task, **self.placement))
@@ -171,6 +256,7 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
             self.grants.approve(rid, preview["scope"])
 
     async def test_reviewer_needs_own_grant_and_receives_only_excerpt(self):
+        self.dispatch("trust_host", self.host)
         self.dispatch("pin_runtime", dict(self.pin, role="reviewer"))
         task = self.dispatch("new_demo", {"fixture_id": "delegation"})
         self.dispatch("configure_reviewer", dict(task_id=task, **self.placement))
@@ -227,6 +313,7 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.frames)
 
     async def test_no_approval_for_regular_task_or_wrong_certificate(self):
+        self.dispatch("trust_host", self.host)
         with self.assertRaises(StoreError):
             self.dispatch("pin_runtime", dict(self.pin, fingerprint="0"*64))
         self.dispatch("pin_runtime", self.pin)
@@ -301,6 +388,7 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.audit(rid), [])
 
     async def test_missing_or_wrong_pin_preserves_peer_and_budget(self):
+        self.dispatch("trust_host", self.host)
         task = self.dispatch("new_demo", {"fixture_id": "containment"})
         self.dispatch("configure", dict(task_id=task, **self.placement))
         peer = self.service.mesh.peers[self.device]

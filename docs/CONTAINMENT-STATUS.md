@@ -91,7 +91,8 @@ not writable inventory flags or remote assertions.
 
 [Remote disclosure](REMOTE-DISCLOSURE.md) describes the one-use owner flow,
 the Mac CLI and Windows Relay boundary, and the remaining evidence gaps.
-A short-lived operator pin permits only synthetic qualification. Core still
+A separate [host trust decision](RELAY-HOST-TRUST.md), role pin and
+one-use approval permit only synthetic qualification. Core still
 has no approved private runtime or remote attestation.
 
 ## Required before enabling private use

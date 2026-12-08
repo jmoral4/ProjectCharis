@@ -134,6 +134,7 @@ async def smoke(root, store, vault, args):
             rid, = mesh.disclosures.pending
             scope = command_core("disclosure", request_id=rid)
             require(scope["task_id"] == task and scope["role"] == role and scope["state"] == "pending"
+                    and scope["host_decision"] == trust["host_decision"]
                     and scope["runtime"] == pin and scope["fingerprint"] == joined["fingerprint"]
                     and scope["request_id"] == rid and scope["model"] == args.model
                     and scope["device"] == device and scope["synthetic_only"] is True, "Incorrect disclosure scope")
@@ -154,6 +155,7 @@ async def smoke(root, store, vault, args):
             if args.contained:
                 require(entry["ready"] and entry["context_tokens"] == 8192, "Cold start unavailable")
                 pin = args.contained.removeprefix(cpu.PREFIX)
+                trust = command_core("trust_host", device=device, fingerprint=joined["fingerprint"], runtime=pin)
                 wrong = ("0" if pin[0] != "0" else "1") + pin[1:]
                 command_core("pin_runtime", device=device, fingerprint=joined["fingerprint"],
                              runtime=wrong, role="answer")

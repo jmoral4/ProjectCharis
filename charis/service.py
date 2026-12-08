@@ -56,7 +56,10 @@ def validate_command(message):
         "configure_reviewer": ({"task_id", "provider", "model", "device"}, {"task_id", "provider", "model", "device", "material"}),
         "review_decision": ({"task_id", "delegation_id", "revision", "decision"}, {"task_id", "delegation_id", "revision", "decision", "provider", "model", "device"}),
     }
-    for name, keys in (("pin_runtime", {"device", "fingerprint", "runtime", "role"}),
+    for name, keys in (("trust_host", {"device", "fingerprint", "runtime"}),
+                       ("host_status", {"device"}),
+                       ("untrust_host", {"device"}),
+                       ("pin_runtime", {"device", "fingerprint", "runtime", "role"}),
                        ("disclosure", {"request_id"}), ("approve_disclosure", {"request_id", "scope"})):
         fields[name] = (keys, keys)
     if command not in fields or not fields[command][0] <= set(args) <= fields[command][1]:
@@ -171,6 +174,12 @@ class CoreService:
             return {"stopping": True}
         if command == "inventory":
             return self.registry.inventory()
+        if command == "trust_host":
+            return self.mesh.disclosures.trust_host(**args)
+        if command == "host_status":
+            return self.mesh.disclosures.host_status(**args)
+        if command == "untrust_host":
+            return self.mesh.untrust_host(**args)
         if command == "pin_runtime":
             return self.mesh.disclosures.pin(**args)
         if command == "disclosure":

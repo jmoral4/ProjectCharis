@@ -28,12 +28,15 @@ stopped state first. Older Core versions reject the upgraded store.
 
 Obtain the device certificate fingerprint independently from the Windows
 operator, along with the 64-character suffix of the validated contained endpoint.
-Compare them with the intended device and build. Never copy a digest from
+Compare them with the intended device and build. Review the
+[host trust requirements](RELAY-HOST-TRUST.md) before granting trust. Never copy a digest from
 advertised inventory as proof. Run the following with the disposable state
 directory, approved device ID and independently obtained values.
 
 ```sh
 core() { python3 -m charis --state-dir "$state" "$@"; }
+core trust-host "$device" "$fingerprint" "$runtime"
+core host-status "$device"
 core pin-runtime "$device" "$fingerprint" "$runtime" answer
 core new-demo containment
 # Set task to the returned numeric ID.
@@ -42,6 +45,7 @@ core run "$task" --detach
 # Read active_request_id from status once the queue dispatches.
 core status "$task"
 core disclosure "$request"
+# Compare host_decision with the trust-host result.
 # Inspect the exact escaped payload, task, role, device, fingerprint and runtime.
 core approve-disclosure "$request" "$scope"
 core disclosure "$request"

@@ -139,20 +139,39 @@ class Mesh:
             self.db.execute("UPDATE devices SET state='approved' WHERE id=?", (device,))
         return {"device": device, "state": "approved"}
 
+    def _invalidate_device_work(self, device, reason, *, managed_only=False):
+        for request in self.db.execute("SELECT * FROM requests WHERE device=? AND status='in_flight'", (device,)).fetchall():
+            if (not managed_only or request["model"] == MODEL) and self.core._is_active(dict(request)):
+                self.core._pause(dict(request), reason, "invalidated")
+        for row in self.db.execute("SELECT * FROM queue_items WHERE device=? AND state='pending'", (device,)).fetchall():
+            if managed_only and row["model"] != MODEL:
+                continue
+            self.db.execute("UPDATE queue_items SET state='failed',reason=? WHERE id=?", (reason, row["id"],))
+            self.core.store.event(row["task_id"], "queue_failed", {"queue_id": row["id"], "reason": reason}, outcome="denied", reason=reason)
+            self.core.review_failed(row["task_id"])
+
+    def untrust_host(self, device):
+        self.allowed(device)
+        with self.core.store._transaction():
+            self._invalidate_device_work(device, "host_trust_removed", managed_only=True)
+        self.disclosures.forget_host(device)
+        peer = self.peers.get(device)
+        if peer and peer.pending and peer.runtime is not None:
+            try:
+                self.disconnect(peer, "host_trust_removed")
+            finally:
+                peer.writer.transport.abort()
+        return {"device": device, "trusted": False}
+
     def revoke(self, device):
         self.cancel_reconnect_until.pop(device, None)
         with self.core.store._transaction():
             if self.db.execute("SELECT 1 FROM devices WHERE id=?", (device,)).fetchone() is None:
                 raise StoreError("Unknown device")
             self.db.execute("UPDATE devices SET state='revoked' WHERE id=?", (device,))
-            for request in self.db.execute("SELECT * FROM requests WHERE device=? AND status='in_flight'", (device,)).fetchall():
-                if self.core._is_active(dict(request)):
-                    self.core._pause(dict(request), "device_revoked", "invalidated")
-            for row in self.db.execute("SELECT * FROM queue_items WHERE device=? AND state='pending'", (device,)).fetchall():
-                self.db.execute("UPDATE queue_items SET state='failed',reason='device_revoked' WHERE id=?", (row["id"],))
-                self.core.store.event(row["task_id"], "queue_failed", {"queue_id": row["id"], "reason": "device_revoked"}, outcome="denied", reason="device_revoked")
-                self.core.review_failed(row["task_id"])
+            self._invalidate_device_work(device, "device_revoked")
         peer = self.peers.get(device)
+        self.disclosures.forget_host(device)
         for kind in ("inventory", "ping"):
             self.reports.pop((device, kind), None)
         entry = self.service.registry.entries.get("relay:" + device)
@@ -262,6 +281,9 @@ class Mesh:
                 if kind == "inventory":
                     if value["revision"] <= peer.revision:
                         raise ProtocolError("Stale inventory revision")
+                    trust = self.disclosures.hosts.get(device)
+                    if trust and trust.runtime != value.get("runtime"):
+                        self.disclosures.forget_host(device)
                     if peer.pending and (peer.runtime != value.get("runtime") or not value["ready"]
                                          or value["model"] != row["model"]
                                          or peer.pending_role not in value["roles"]):
