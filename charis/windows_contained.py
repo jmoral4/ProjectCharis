@@ -157,7 +157,7 @@ def cleanup(action):
 
 
 @contextmanager
-def profile(name):
+def profile(name, invalidate):
     from . import windows_security as security
     api = ctypes.WinDLL("userenv", use_last_error=True)
     advapi, kernel = security.api()
@@ -175,6 +175,7 @@ def profile(name):
     def remove():
         hr = api.DeleteAppContainerProfile(name)
         if hr:
+            invalidate()
             raise ProviderError(f"Cannot remove disposable AppContainer {name}: {hr:#x}")
     with cleanup(remove):
         try:
@@ -328,6 +329,9 @@ class Contained:
             if self.active and self.active[0] == request_id:
                 self.active[1].set()
 
+    def invalidate(self):
+        self.usable = False
+
     @contextmanager
     def request_runtime(self, request_id, cancel):
         with self.lock:
@@ -339,12 +343,12 @@ class Contained:
                 if cancel.is_set():
                     raise ProviderError("Cancelled")
                 name = "Charis.Test." + uuid.uuid4().hex
-                with profile(name) as sid:
+                with profile(name, self.invalidate) as sid:
                     def revoke():
                         try:
                             runtime_acl(self.paths)
                         except (OSError, StoreError, ProviderError):
-                            self.usable = False
+                            self.invalidate()
                             raise
                     with cleanup(revoke):
                         runtime_acl(self.paths, sid)

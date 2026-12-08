@@ -11,7 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from charis import windows_contained as cpu
 from charis.provider import ProviderError, OutputLimitExceeded
@@ -103,7 +103,7 @@ sys.stdout.buffer.write(bytes([172]))
             adapter = cpu.Contained(Path("unused"), "")
         created, deleted = [], []
         @contextmanager
-        def profile(name):
+        def profile(name, invalidate):
             created.append(name)
             try: yield name
             finally: deleted.append(name)
@@ -138,6 +138,21 @@ sys.stdout.buffer.write(bytes([172]))
             self.assertFalse(adapter.inventory()[0])
             with self.assertRaisesRegex(ProviderError, "unavailable"), adapter.request_runtime("second", threading.Event()):
                 self.fail("runtime reused after cleanup failed")
+
+    def test_profile_cleanup_failure_invalidates_and_preserves_original_exception(self):
+        from charis import windows_security as security
+        api, advapi, invalidate = Mock(), Mock(), Mock()
+        api.CreateAppContainerProfile.return_value = 0
+        api.DeleteAppContainerProfile.return_value = -1
+        with patch.object(cpu.ctypes, "WinDLL", return_value=api, create=True), \
+                patch.object(security, "api", return_value=(advapi, Mock())), \
+                patch.object(security, "sid_string", return_value="S-1-15-2-1-2-3-4-5-6-7"):
+            with self.assertRaisesRegex(ProviderError, "generation") as error:
+                with cpu.profile("fictional", invalidate):
+                    raise ProviderError("generation")
+            invalidate.assert_called_once_with()
+            advapi.FreeSid.assert_called_once()
+            self.assertIn("Cannot remove disposable AppContainer", error.exception.__notes__[0])
 
     def test_rehash_does_not_trust_same_length_or_timestamp(self):
         with tempfile.TemporaryDirectory() as tmp:
