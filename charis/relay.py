@@ -104,20 +104,18 @@ class Relay:
             self.adapter = LocalProvider(endpoint)
         self.tls = context(self.config, vault)
         journal = state / ("attempts-" + self.config["device"] + ".sqlite3")
-        if os.name == "nt":
-            from .relay_files import ensure_private_database
-            ensure_private_database(journal)
-        elif journal.exists():
-            check(journal)
         # No prompts/results in this journal; duplicate attempts are never replayed.
-        previous = os.umask(0o077)
-        try:
-            if os.name == "nt":
-                self.db = sqlite3.connect(journal.absolute().as_uri() + "?mode=rw", uri=True, isolation_level=None)
-            else:
+        if os.name == "nt":
+            from .relay_files import open_windows_database
+            self.db = open_windows_database(journal)
+        else:
+            if journal.exists():
+                check(journal)
+            previous = os.umask(0o077)
+            try:
                 self.db = sqlite3.connect(journal, isolation_level=None)
-        finally:
-            os.umask(previous)
+            finally:
+                os.umask(previous)
         self.db.execute("PRAGMA max_page_count=4096")
         self.db.execute("CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, state TEXT NOT NULL) STRICT")
         self.job = None

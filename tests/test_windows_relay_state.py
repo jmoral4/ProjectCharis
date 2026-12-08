@@ -1,4 +1,6 @@
+from contextlib import closing
 import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -58,6 +60,52 @@ class WindowsStateTests(unittest.TestCase):
         for _ in range(2):
             with self.assertRaisesRegex(StoreError, "owned by the current user"):
                 directory(target)
+
+    def test_attempt_journal_survives_forced_exit(self):
+        from charis.relay_files import open_windows_database
+        db_path = self.state / "attempts-test.sqlite3"
+        journal = Path(str(db_path) + "-journal")
+        with closing(open_windows_database(db_path)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone(), ("truncate",))
+            identity = journal.stat().st_ino
+            db.execute("CREATE TABLE attempts(id TEXT PRIMARY KEY, state TEXT NOT NULL) STRICT")
+            db.execute("INSERT INTO attempts VALUES ('committed', 'in_flight')")
+        self.assertEqual(journal.stat().st_size, 0)
+        program = """
+import os, sys
+from pathlib import Path
+from charis.relay_files import open_windows_database
+db = open_windows_database(Path(sys.argv[1]))
+db.execute('PRAGMA cache_size=1')
+db.execute('BEGIN IMMEDIATE')
+db.execute("INSERT INTO attempts VALUES ('uncommitted', hex(zeroblob(100000)))")
+os._exit(42)
+"""
+        result = subprocess.run([sys.executable, "-c", program, str(db_path)],
+                                cwd=Path(__file__).resolve().parents[1], timeout=15)
+        self.assertEqual(result.returncode, 42)
+        self.assertGreater(journal.stat().st_size, 0)
+        self.assertEqual(journal.stat().st_ino, identity)
+        check(journal)
+        with closing(open_windows_database(db_path)) as db:
+            self.assertEqual(db.execute("SELECT id FROM attempts").fetchall(), [("committed",)])
+            db.execute("UPDATE attempts SET state='finished_or_uncertain'")
+        check(journal)
+        self.assertEqual(journal.stat().st_size, 0)
+
+    def test_insecure_sidecar_rejected_before_sqlite_touches_it(self):
+        from charis.relay_files import open_windows_database
+        db_path = self.state / "attempts-test.sqlite3"
+        for suffix in ("-journal", "-wal", "-shm"):
+            sidecar = Path(str(db_path) + suffix)
+            write_new(sidecar, b"synthetic")
+            subprocess.run(["icacls.exe", str(sidecar), "/grant", "*S-1-1-0:R"],
+                           check=True, capture_output=True)
+            with self.assertRaisesRegex(StoreError, "another account"):
+                open_windows_database(db_path)
+            self.assertFalse(db_path.exists())
+            self.assertEqual(sidecar.read_bytes(), b"synthetic")
+            sidecar.unlink()
 
     def test_duplicate_writer_denied_then_lock_released(self):
         with lock(self.state):

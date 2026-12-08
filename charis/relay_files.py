@@ -59,6 +59,33 @@ def ensure_private_database(path):
     check(path)
 
 
+def open_windows_database(path):
+    """Open an owner-checked database under the caller's exclusive state lock."""
+    import sqlite3
+
+    # Validate existing recovery data before SQLite can read or modify it.
+    journal = Path(str(path) + "-journal")
+    for sidecar in (journal, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
+        try:
+            check(sidecar)
+        except FileNotFoundError:
+            pass
+    ensure_private_database(path)
+    db = sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True, isolation_level=None)
+    try:
+        # Let SQLite recover a hot journal first. Recovery may remove that file.
+        db.execute("PRAGMA user_version").fetchone()
+        if db.execute("PRAGMA journal_mode=TRUNCATE").fetchone() != ("truncate",):
+            raise StoreError("Cannot retain a private Windows rollback journal")
+        # DELETE mode would recreate this with the token's default owner on
+        # every transaction. TRUNCATE retains the verified file and its ACL.
+        ensure_private_database(journal)
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
 def read_json(path):
     check(path)
     with path.open("rb") as file:
