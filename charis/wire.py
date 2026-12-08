@@ -1,5 +1,6 @@
 """Portable bounded JSON frames shared by local IPC and Relay TLS."""
 import json
+import math
 import struct
 from .errors import StoreError
 
@@ -34,6 +35,25 @@ def _constant(value):
     raise ProtocolError("Invalid JSON number.")
 
 
+def _finite_float(value):
+    result = float(value)
+    if not math.isfinite(result):
+        raise ProtocolError("Invalid JSON number.")
+    return result
+
+
+def _check_unicode(value):
+    if isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, list):
+        for item in value:
+            _check_unicode(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            key.encode("utf-8")
+            _check_unicode(item)
+
+
 def decode(raw):
     # Bound nesting before allocation; parser recursion limits vary by Python.
     depth, quoted, escaped = 0, False, False
@@ -54,7 +74,12 @@ def decode(raw):
         elif byte in (93, 125):
             depth -= 1
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=_object, parse_constant=_constant)
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_object,
+                           parse_constant=_constant, parse_float=_finite_float)
+        # A JSON escape can represent an unpaired surrogate even in valid UTF-8 bytes.
+        if b"\\u" in raw:
+            _check_unicode(value)
+        return value
     except (ValueError, UnicodeError, RecursionError):
         raise ProtocolError("Invalid UTF-8 JSON message.") from None
 

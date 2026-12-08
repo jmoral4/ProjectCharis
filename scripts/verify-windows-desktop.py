@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import runpy
-import shutil
 import sys
 import tempfile
 import time
@@ -20,11 +19,13 @@ sys.path.insert(0, str(ROOT))
 from charis.ipc import MAX_RESPONSE_BYTES
 from charis.keyvault import KeyVault
 from charis.local_provider import LocalProvider
+from charis.errors import StoreError
+from charis.openssl_tool import openssl_executable
 from charis.relay_files import directory, read_json
 
 HOST = "127.0.0.1"
+CORE_BOOTSTRAP = ROOT / "desktop/windows/bin/Debug/net10.0-windows/core_bootstrap.py"
 engine_info = runpy.run_path(str(ROOT / "scripts/validate-local-model.py"))["engine_info"]
-openssl_env = runpy.run_path(str(ROOT / "scripts/windows-relay.py"))["openssl_env"]
 
 
 def require(condition, reason):
@@ -33,10 +34,16 @@ def require(condition, reason):
 
 
 @asynccontextmanager
-async def child(env, module, *args):
+async def child(module, *args):
+    if module == "windows_desktop":
+        command = ["-I", "-S", "-B", CORE_BOOTSTRAP]
+        cwd = Path(sys.executable).parent
+    else:
+        command = ["-E", "-s", "-B", "-m", "charis." + module]
+        cwd = ROOT
     process = await asyncio.create_subprocess_exec(
-        sys.executable, "-E", "-s", "-B", "-m", "charis." + module, *map(str, args),
-        cwd=ROOT, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        sys.executable, *command, *map(str, args),
+        cwd=cwd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, limit=MAX_RESPONSE_BYTES + 1)
     try:
         yield process
@@ -65,7 +72,8 @@ async def wait(probe, description, timeout=30):
 async def infer(call, provider, device, model):
     async def ready():
         return any(row["provider"] == provider and row["device"] == device
-                   and row["model"] == model and row["ready"] for row in await call("inventory"))
+                   and row["model"] == model and row["ready"] and "answer" in row["roles"]
+                   and row["synthetic_only"] for row in await call("inventory"))
 
     await wait(ready, "provider readiness")
     task = await call("new_demo", fixture_id="storage")
@@ -107,10 +115,10 @@ async def infer(call, provider, device, model):
     return {"chunks": len(chunks), "answer_chars": len(answers[0])}
 
 
-async def exercise(root, env, args, report):
+async def exercise(root, args, report):
     state = directory(root / "core")
     relay = ("--state-dir", root / "relay")
-    async with child(env, "windows_desktop", state) as core:
+    async with child("windows_desktop", state) as core:
         async def call(command, **fields):
             core.stdin.write(json.dumps({"command": command, "args": fields}).encode() + b"\n")
             await core.stdin.drain()
@@ -129,7 +137,7 @@ async def exercise(root, env, args, report):
         require(set(exported) == {"expires_at"} and exported["expires_at"] == invitation["expires_at"],
                 "Unexpected invitation export metadata")
         require(invitation["port"] == listener["port"], "Invitation port mismatch")
-        async with child(env, "relay", *relay, "join", "--core", HOST, "--label", "Windows Desktop test",
+        async with child("relay", *relay, "join", "--core", HOST, "--label", "Windows Desktop test",
                          "--endpoint", args.endpoint, "--model", args.model) as joining:
             output, _ = await asyncio.wait_for(joining.communicate(json.dumps(invitation).encode()), 45)
             require(joining.returncode == 0, "TLS pairing failed")
@@ -139,7 +147,7 @@ async def exercise(root, env, args, report):
         require(pending["state"] == "pending" and pending["id"] == device
                 and pending["fingerprint"] == paired["fingerprint"], "Pending device identity mismatch")
         await call("approve_device", device=device, fingerprint=paired["fingerprint"])
-        async with child(env, "relay", *relay, "serve"):
+        async with child("relay", *relay, "serve"):
             report["relay"] = await infer(call, "relay:" + device, device, args.model)
             await call("revoke_device", device=device)
             revoked, = await call("devices")
@@ -181,9 +189,12 @@ def main():
     args = parser.parse_args()
     if os.name != "nt" or not args.confirm_idle:
         parser.error("Run on Windows after checking inference is idle and pass --confirm-idle")
-    env = openssl_env()
-    if not shutil.which("openssl", path=env["PATH"]):
-        parser.error("Install OpenSSL or Git for Windows")
+    if not CORE_BOOTSTRAP.is_file():
+        parser.error("Build Windows Desktop in Debug configuration before running the check")
+    try:
+        openssl_executable()
+    except StoreError as error:
+        parser.error(str(error))
     report = {"result": "fail", "transport": "Desktop child and loopback TLS"}
     try:
         adapter = LocalProvider(args.endpoint)
@@ -193,7 +204,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="charis-desktop-live-") as temporary:
             root = Path(temporary)
             try:
-                asyncio.run(exercise(root, env, args, report))
+                asyncio.run(exercise(root, args, report))
             finally:
                 cleanup_keys(root)
                 report["credential_cleanup"] = True

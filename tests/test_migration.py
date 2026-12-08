@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from charis.core import Core
+from charis.relay_files import directory, write_new
 from charis.schema import migrate_to_v2, migrate_to_v3, migrate_to_v4, migrate_to_v5
 from charis.store import Store, StoreError, MAX_OBJECTIVE_BYTES, RECOVERY_RESERVE_BYTES
 
@@ -13,13 +14,13 @@ class MigrationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.state = Path(self.temp.name)
+        self.state = directory(Path(self.temp.name) / "state")
 
     def legacy(self):
         path = self.state / "charis.sqlite3"
+        write_new(path, b"")
         with closing(sqlite3.connect(path)) as db:
             db.executescript((Path(__file__).parent / "fixtures/schema_v1.sql").read_text())
-        path.chmod(0o600)
         return path
 
     def test_schema_one_migration_preserves_ids_content_and_audit(self):
@@ -99,9 +100,9 @@ class MigrationTests(unittest.TestCase):
 
     def legacy_v2(self):
         path = self.state / "charis.sqlite3"
+        write_new(path, b"")
         with closing(sqlite3.connect(path)) as db:
             db.executescript((Path(__file__).parent / "fixtures/schema_v2.sql").read_text())
-        path.chmod(0o600)
         return path
 
     def test_v2_checkpoint_and_requests_survive_v3_migration(self):
@@ -180,4 +181,43 @@ class MigrationTests(unittest.TestCase):
             self.assertIsNone(store.task(1)["parent_task_id"])
             self.assertEqual(Core(store).ask(1, "After migration")["state"], "waiting")
             self.assertEqual(store.connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_v5_parent_turn_migration_preserves_valid_pairs_and_rolls_back_invalid_ones(self):
+        path = self.legacy_v4()
+        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+            db.execute("BEGIN")
+            migrate_to_v5(db)
+            db.execute("COMMIT")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("INSERT INTO tasks(id,session_id,objective,state,revision) VALUES(2,1,'Other','ready',1)")
+            db.execute("""INSERT INTO tasks(id,session_id,objective,state,revision,parent_task_id,parent_turn_id)
+                          VALUES(3,1,'Child','ready',1,2,1)""")
+        before = path.read_bytes()
+        with self.assertRaises(sqlite3.IntegrityError), Store(self.state):
+            self.fail("Mismatched legacy parent and turn were accepted")
+        self.assertEqual(path.read_bytes(), before)
+        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            db.execute("UPDATE tasks SET parent_task_id=1 WHERE id=3")
+        with Store(self.state) as store:
+            self.assertEqual((store.task(3)["parent_task_id"], store.task(3)["parent_turn_id"]), (1, 1))
+            for parent, turn in ((2, 1), (None, 1), (1, None)):
+                with self.subTest(parent=parent, turn=turn), self.assertRaises(sqlite3.IntegrityError):
+                    store.connection.execute("UPDATE tasks SET parent_task_id=?, parent_turn_id=? WHERE id=3",
+                                             (parent, turn))
+
+    def test_incomplete_current_schema_and_invalid_identity_refused_on_reopen(self):
+        for index, change in enumerate(("DELETE FROM metadata WHERE key='store_id'",
+                       "UPDATE metadata SET value='not-an-identity' WHERE key='store_id'",
+                       "ALTER TABLE requests RENAME COLUMN stream_bytes TO obsolete",
+                       "ALTER TABLE delegations RENAME COLUMN revision TO obsolete")):
+            with self.subTest(change=change):
+                state = self.state / str(index)
+                with Store(state) as store:
+                    store.connection.execute(change)
+                path = state / "charis.sqlite3"
+                before = path.read_bytes()
+                with self.assertRaisesRegex(StoreError, "identity|schema"), Store(state):
+                    self.fail("Invalid versioned store was accepted")
+                self.assertEqual(path.read_bytes(), before)
 from contextlib import closing

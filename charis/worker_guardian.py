@@ -5,7 +5,7 @@ untrusted child gets only three pipes. EOF on the separate parent lifetime pipe
 kills/reaps it. The sandbox denies process-fork, including posix_spawn children.
 """
 import os
-import resource
+from pathlib import Path
 import selectors
 import signal
 import subprocess
@@ -13,9 +13,43 @@ import sys
 import time
 
 
+def clean_environment():
+    return {"PATH": "/usr/bin:/bin", "HOME": "/var/empty", "TMPDIR": "/var/empty",
+            "LANG": "C", "LC_ALL": "C"}
+
+
+def set_worker_limits():
+    import resource
+
+    for kind, requested in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0),
+                            (resource.RLIMIT_NOFILE, 64), (resource.RLIMIT_CPU, 360),
+                            (resource.RLIMIT_AS, 16 * 1024**3)):
+        inherited = resource.getrlimit(kind)
+        limit = min([requested, *(v for v in inherited if v != resource.RLIM_INFINITY)])
+        resource.setrlimit(kind, (limit, limit))
+
+
 def main():
-    lifetime, cwd, profile, *argv = sys.argv[1:]
-    original_lifetime = int(lifetime)
+    lifetime, cwd, profile_file, deadline, *argv = sys.argv[1:]
+    # Never signal a caller's group when invoked outside the owning launcher.
+    if os.getsid(0) != os.getpid() or os.getpgrp() != os.getpid():
+        return 1
+    completed = False
+    try:
+        status = supervise(int(lifetime), cwd, profile_file, float(deadline), argv)
+        completed = status == 0
+        return status
+    finally:
+        try:
+            Path(profile_file).unlink(missing_ok=True)
+        finally:
+            if not completed:
+                # The worker inherits our private group. After direct-child
+                # teardown, sweep the group (including this guardian) on abort.
+                os.killpg(os.getpid(), signal.SIGKILL)
+
+
+def supervise(original_lifetime, cwd, profile_file, deadline, argv):
     # A busy Core may hand us fd 100+. Move it below our hard descriptor cap
     # before creating the selector. dup also makes it non-inheritable, providing
     # a second barrier independent of Popen(close_fds=True).
@@ -33,13 +67,12 @@ def main():
         pass
     # Hard limits are inherited and cannot be raised by the model process.
     # No core dumps may retain prompts after an engine crash.
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
-    resource.setrlimit(resource.RLIMIT_CPU, (360, 360))
-    child = subprocess.Popen(["/usr/bin/sandbox-exec", "-p", profile, *argv],
+    set_worker_limits()
+    if time.monotonic() >= deadline:
+        return 1
+    child = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", profile_file, *argv],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        close_fds=True, cwd=cwd, env=dict(os.environ), start_new_session=True)
+        close_fds=True, cwd=cwd, env=clean_environment())
     selector = None
     try:
         selector = selectors.DefaultSelector()
@@ -54,7 +87,6 @@ def main():
         output = bytearray()
         received = emitted = 0
         input_eof = output_eof = False
-        deadline = time.monotonic() + 95
         while time.monotonic() < deadline:
             for key, _ in selector.select(0.02):
                 if key.data == "lifetime":
@@ -93,17 +125,12 @@ def main():
                     del output[:count]
                 except BlockingIOError:
                     pass
-            # Reap only after the last kill: the owned PID cannot be recycled
-            # between checking exit and teardown.
             if output_eof and not output:
-                return child.wait(timeout=1)
+                return child.wait(timeout=min(1, max(0, deadline - time.monotonic())))
         return 1
     finally:
         if child.returncode is None:
-            try:
-                os.kill(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            child.kill()
             child.wait(timeout=3)
         child.stdin.close()
         child.stdout.close()

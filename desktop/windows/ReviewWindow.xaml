@@ -51,6 +51,7 @@
       <TextBlock x:Name="ReviewStatus" FontSize="17" FontWeight="SemiBold"/>
       <TextBlock x:Name="Destination" Margin="0,6,0,0"/>
       <TextBlock x:Name="Budget" Foreground="#42635D" Margin="0,6,0,0"/>
+      <TextBlock Text="Control characters are shown as ⟦U+…⟧; a literal ⟦ is doubled. Approval uses the original text." Margin="0,6,0,0"/>
       <TextBlock Style="{StaticResource Heading}" Text="Proposed criteria"/>
       <TextBox x:Name="ProposedCriteria" AutomationProperties.Name="Proposed criteria" IsReadOnly="True"/>
       <TextBlock Style="{StaticResource Heading}" Text="Selected excerpt (untrusted)"/>
@@ -84,6 +85,7 @@
        <TextBlock Style="{StaticResource Heading}" Text="Reviewer model and device"/>
        <ComboBox x:Name="Reviewer" AutomationProperties.Name="Reviewer model and device"/>
        <TextBlock Text="Saving grants this reviewer the selected excerpt, matching criteria and reviewer instructions on future turns. A change in criteria requires your approval." Margin="0,8,0,0"/>
+       <TextBlock Text="Control characters are shown as ⟦U+…⟧; a literal ⟦ is doubled. Grants use the original text." Margin="0,6,0,0"/>
        <TextBlock Style="{StaticResource Heading}" Text="Selected excerpt (untrusted)"/>
        <TextBox x:Name="Excerpt" AutomationProperties.Name="Selected excerpt" MinHeight="90" FontFamily="Consolas"/>
        <TextBlock Style="{StaticResource Heading}" Text="Review criteria"/>
@@ -92,6 +94,10 @@
        <TextBox x:Name="MainInstructions" AutomationProperties.Name="Main agent instructions"/>
        <TextBlock Style="{StaticResource Heading}" Text="Reviewer instructions"/>
        <TextBox x:Name="ReviewerInstructions" AutomationProperties.Name="Reviewer instructions"/>
+       <StackPanel x:Name="GrantPreview" Visibility="Collapsed">
+        <TextBlock Style="{StaticResource Heading}" Text="Text to be granted (controls made visible)"/>
+        <TextBox x:Name="GrantText" AutomationProperties.Name="Text to be granted" IsReadOnly="True"/>
+       </StackPanel>
        <WrapPanel>
         <Button x:Name="SaveReviewer" Content="Save reviewer and grant" Style="{StaticResource Primary}"/>
         <Button x:Name="ClearReviewer" Content="Disable reviewer"/>
@@ -102,7 +108,10 @@
    </TabItem>
    <TabItem x:Name="QueueTab" Header="Queue">
     <DockPanel Margin="16">
-     <Button x:Name="RetryQueue" DockPanel.Dock="Bottom" HorizontalAlignment="Left" Content="Retry selected work" IsEnabled="False"/>
+     <WrapPanel DockPanel.Dock="Bottom">
+      <Button x:Name="RetryQueue" Content="Retry selected work" IsEnabled="False"/>
+      <Button x:Name="WithdrawQueue" Content="Withdraw follow-up" IsEnabled="False"/>
+     </WrapPanel>
      <TextBox x:Name="QueuedText" DockPanel.Dock="Bottom" AutomationProperties.Name="Queued message" IsReadOnly="True" Margin="0,12,0,0"/>
      <ListBox x:Name="Queue" AutomationProperties.Name="Queued work" ScrollViewer.HorizontalScrollBarVisibility="Disabled" DisplayMemberPath="Description"/>
     </DockPanel>

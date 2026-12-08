@@ -5,7 +5,11 @@ No plaintext fallback. Test suites inject an in-memory vault instead.
 import ctypes as C
 import os
 import sys
+import threading
 from .errors import StoreError
+
+
+_KEYCHAIN_LOCK = threading.Lock()
 
 
 class KeyVault:
@@ -20,7 +24,8 @@ class KeyVault:
 
     def _operation(self, operation, identity, secret=None):
         if sys.platform == "darwin":
-            return self._mac(operation, identity, secret)
+            with _KEYCHAIN_LOCK:
+                return self._mac(operation, identity, secret)
         if os.name == "nt":
             return self._windows(operation, identity, secret)
         raise StoreError("An OS credential backend is required; this build supports macOS and Windows")
@@ -28,39 +33,43 @@ class KeyVault:
     def _mac(self, operation, identity, secret):
         security = C.CDLL("/System/Library/Frameworks/Security.framework/Security")
         core = C.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-        core.CFRelease.argtypes = [C.c_void_p]
-        service, account = b"org.project-charis.keys", identity.encode("ascii")
+        release = core.CFRelease
+        release.argtypes = [C.c_void_p]
+        release.restype = None
         find = security.SecKeychainFindGenericPassword
         find.argtypes = [C.c_void_p, C.c_uint32, C.c_char_p, C.c_uint32, C.c_char_p,
                          C.POINTER(C.c_uint32), C.POINTER(C.c_void_p), C.POINTER(C.c_void_p)]
         find.restype = C.c_int32
+        add = security.SecKeychainAddGenericPassword
+        add.argtypes = [C.c_void_p, C.c_uint32, C.c_char_p, C.c_uint32, C.c_char_p,
+                        C.c_uint32, C.c_void_p, C.POINTER(C.c_void_p)]
+        add.restype = C.c_int32
+        delete = security.SecKeychainItemDelete
+        delete.argtypes = [C.c_void_p]
+        delete.restype = C.c_int32
+        free = security.SecKeychainItemFreeContent
+        free.argtypes = [C.c_void_p, C.c_void_p]
+        free.restype = C.c_int32
+
+        service, account = b"org.project-charis.keys", identity.encode("ascii")
         length, data, item = C.c_uint32(), C.c_void_p(), C.c_void_p()
         status = find(None, len(service), service, len(account), account, C.byref(length), C.byref(data), C.byref(item))
-        if operation == "put":
-            if status != -25300:
-                if status == 0:
-                    security.SecKeychainItemFreeContent(None, data); core.CFRelease(item)
-                raise StoreError("Credential already exists or Keychain is unavailable")
-            add = security.SecKeychainAddGenericPassword
-            add.argtypes = [C.c_void_p, C.c_uint32, C.c_char_p, C.c_uint32, C.c_char_p,
-                            C.c_uint32, C.c_void_p, C.c_void_p]
-            add.restype = C.c_int32
+        if operation == "put" and status == -25300:  # errSecItemNotFound
             if add(None, len(service), service, len(account), account, len(secret), secret, None) != 0:
                 raise StoreError("Cannot save private key in Keychain")
             return
         if status != 0:
             raise StoreError("Private key is unavailable in Keychain")
         try:
+            if operation == "put":
+                raise StoreError("Credential already exists in Keychain")
             if operation == "get":
                 return C.string_at(data, length.value)
-            security.SecKeychainItemDelete.argtypes = [C.c_void_p]
-            security.SecKeychainItemDelete.restype = C.c_int32
-            if security.SecKeychainItemDelete(item) != 0:
+            if delete(item) != 0:
                 raise StoreError("Cannot remove private key from Keychain")
         finally:
-            security.SecKeychainItemFreeContent.argtypes = [C.c_void_p, C.c_void_p]
-            security.SecKeychainItemFreeContent(None, data)
-            core.CFRelease(item)
+            free(None, data)
+            release(item)
 
     def _windows(self, operation, identity, secret):
         from ctypes import wintypes as W

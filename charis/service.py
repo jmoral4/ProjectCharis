@@ -1,6 +1,8 @@
 """One persistent SQLite owner, with bounded owner-only Unix-socket commands."""
 
 import asyncio
+import http.client
+import json
 import os
 import re
 import signal
@@ -11,9 +13,9 @@ import threading
 
 from .core import Core
 from .ipc import (IO_TIMEOUT, MAX_COMMAND_BYTES, MAX_RESPONSE_BYTES, PROTOCOL_VERSION,
-                  ProtocolError, check_socket, decode, encode, frame, require_owner, socket_path)
-from .provider import SCRIPT_SCENARIOS, ScriptedProvider, CapabilityUnavailable, OutputLimitExceeded
-from .providers import ProviderRegistry, SYNTHETIC_FIXTURES
+                  ProtocolError, check_socket, decode, encode, frame, require_owner, require_owner_transport, socket_path)
+from .provider import SCRIPT_SCENARIOS, CapabilityUnavailable, InvalidReply, OutputLimitExceeded, ProviderError
+from .providers import PlacementUnavailable, ProviderRegistry, SYNTHETIC_FIXTURES, UnsupportedRole
 from .store import Store, StoreError, validate_objective
 from .mesh import Mesh
 
@@ -44,6 +46,7 @@ def validate_command(message):
         "configure": ({"task_id", "provider", "model", "device"}, {"task_id", "provider", "model", "device"}),
         "chat": ({"task_id"}, {"task_id"}),
         "queue_status": ({"queue_id"}, {"queue_id"}), "retry_queue": ({"queue_id"}, {"queue_id"}),
+        "withdraw_queue": ({"queue_id"}, {"queue_id"}),
         "invite": (set(), set()), "devices": (set(), set()),
         "approve_device": ({"device", "fingerprint"}, {"device", "fingerprint"}),
         "revoke_device": ({"device"}, {"device"}),
@@ -110,9 +113,10 @@ def prepare_socket(path):
     try:
         listener.bind(str(path))
         path.chmod(0o600)
+        identity = check_socket(path)
         listener.listen(MAX_CLIENTS)
         listener.setblocking(False)
-        return listener, path.lstat()
+        return listener, identity
     except BaseException:
         listener.close()
         raise
@@ -132,7 +136,16 @@ class CoreService:
         self.relay_bind = relay_bind
         self.mesh = Mesh(self, vault)
 
+    def resolve_placement(self, chat, placement, *, role=None, require_ready=False):
+        if role is None:
+            role = ("reviewer" if chat["task"]["parent_task_id"] is not None
+                    else "main" if chat["review"]["settings"] is not None else "answer")
+        return self.registry.resolve(placement["provider"], placement["model"], placement["device"],
+                                     chat["session"]["mode"], role=role, require_ready=require_ready)
+
     def dispatch(self, command, args):
+        if self.failed:
+            raise StoreError("Core stopped after an internal or storage failure; restart before issuing commands.")
         if self.stopping:
             raise StoreError("Core is stopping; reconnect after restarting it.")
         if command == "ping":
@@ -159,16 +172,16 @@ class CoreService:
                 raise StoreError("Unknown demo fixture.")
             return self.core.store.new(fixture["objective"], mode="synthetic", fixture_id=args["fixture_id"])
         if command == "configure":
-            session = self.core.chat(args["task_id"])["session"]
-            self.registry.resolve(args["provider"], args["model"], args["device"], session["mode"])
+            self.resolve_placement(self.core.chat(args["task_id"]), args)
             return self.core.configure(args["task_id"], args["provider"], args["model"], args["device"])
         if command == "review":
             return self.core.reviews(args["task_id"])
         if command == "clear_reviewer":
             return self.core.clear_reviewer(args["task_id"])
         if command == "configure_reviewer":
-            mode = self.core.chat(args["task_id"])["session"]["mode"]
-            self.registry.resolve(args["provider"], args["model"], args["device"], mode)
+            chat = self.core.chat(args["task_id"])
+            self.resolve_placement(chat, chat["session"], role="main")
+            self.resolve_placement(chat, args, role="reviewer")
             return self.core.configure_reviewer(args["task_id"], args["provider"], args["model"], args["device"], args.get("material"))
         if command == "review_decision":
             delegation = self.core.review_parent(args["task_id"])
@@ -177,10 +190,14 @@ class CoreService:
             placement = None
             if args["decision"] in ("approve", "retry", "reassign"):
                 chosen = args if args["decision"] == "reassign" else delegation
-                mode = self.core.chat(args["task_id"])["session"]["mode"]
-                self.registry.resolve(chosen["provider"], chosen["model"], chosen["device"], mode)
+                self.resolve_placement(self.core.chat(args["task_id"]), chosen, role="reviewer",
+                                       require_ready=args["decision"] != "reassign")
                 if args["decision"] == "reassign": placement = (args["provider"], args["model"], args["device"])
             result = self.core.review_action(args["task_id"], args["delegation_id"], args["revision"], args["decision"], placement)
+            self.pump()
+            return result
+        if command == "withdraw_queue":
+            result = self.core.withdraw_queue(args["queue_id"])
             self.pump()
             return result
         if command == "retry_queue":
@@ -222,14 +239,13 @@ class CoreService:
         raise ProtocolError("Unknown owner command.")
 
     def enqueue(self, task_id, command, question, new_turn, script, *, retry=False, retry_of=None):
-        session = self.core.chat(task_id)["session"]
+        chat = self.core.chat(task_id)
+        session = chat["session"]
         if session["mode"] == "synthetic" and command == "ask":
             fixture = SYNTHETIC_FIXTURES.get(session["fixture_id"])
             if not retry or fixture is None or question not in fixture["questions"]:
                 raise StoreError("Demo chats accept only bundled follow-ups.")
-        entry = self.registry.resolve(session["provider"], session["model"], session["device"], session["mode"])
-        if not entry["ready"]:
-            raise StoreError("Selected provider is unavailable; refresh inventory before retrying.")
+        self.resolve_placement(chat, session, require_ready=True)
         if script is not None and session["provider"] not in ("scripted", "scripted-b"):
             raise StoreError("Explicit --script fixtures require a scripted provider; no work was queued.")
         queue_id = self.core.enqueue(task_id, command, question=question, new_turn=new_turn, script=script or "answer", retry_of=retry_of)
@@ -260,18 +276,23 @@ class CoreService:
             if task["state"] != expected:
                 continue
             busy = sum(self.core.request_status(request_id)["request"]["provider"] == row["provider"] for request_id in self.jobs)
-            session = self.core.chat(task_id)["session"]
+            chat = self.core.chat(task_id)
             try:
-                entry = self.registry.resolve(row["provider"], row["model"], row["device"], session["mode"])
-                if not entry["ready"]:
-                    if self.mesh.awaiting_cancel_cleanup(row["device"]):
-                        continue
-                    self.core.fail_queue(row["id"], "provider_unavailable")
-                    continue
+                if any(row[key] != chat["session"][key] for key in ("provider", "model", "device")):
+                    raise StoreError("Queued placement does not match the chat.")
+                entry = self.resolve_placement(chat, row, require_ready=True)
                 if len(self.jobs) >= MAX_ACTIVE_REQUESTS or busy >= entry["capacity"]:
                     continue
                 request_id, payload = self.core.prepare(task_id, row["command"], question=row["question"],
-                    new_turn=bool(row["new_turn"]), script=row["script"], queue_id=row["id"])
+                    new_turn=bool(row["new_turn"]), script=row["script"], queue_id=row["id"],
+                    preflight=self.registry.preflight)
+            except PlacementUnavailable:
+                if not self.mesh.awaiting_cancel_cleanup(row["device"]):
+                    self.core.fail_queue(row["id"], "provider_unavailable")
+                continue
+            except UnsupportedRole:
+                self.core.fail_queue(row["id"], "unsupported_role")
+                continue
             except StoreError:
                 self.core.fail_queue(row["id"], "admission_rejected")
                 continue
@@ -279,21 +300,32 @@ class CoreService:
             job = asyncio.create_task(self.execute(request_id, payload, row["script"], cancel))
             self.jobs[request_id] = (job, cancel)
 
-    async def refresh_inventory(self):
+    async def refresh_inventory(self, *, retry_streaming=True):
         async with self.inventory_lock:
-            result = await asyncio.to_thread(self.registry.refresh)
-            self.registry.apply_inventory(result)
+            entry = self.registry.entries.get("local-openai")
+            retry = retry_streaming and entry is not None and not entry["streaming"]
+            try:
+                result = await asyncio.to_thread(self.registry.refresh)
+            except (OSError, ProviderError, http.client.HTTPException):
+                result = (None, "endpoint_unavailable") if entry is not None else None
+            self.registry.apply_inventory(result, retry_streaming=retry)
             self.pump()
 
     async def inventory_loop(self):
-        while True:
-            await self.refresh_inventory()
-            await asyncio.sleep(5)
+        try:
+            while True:
+                await self.refresh_inventory(retry_streaming=False)
+                await asyncio.sleep(5)
+        except Exception:
+            # An invariant or storage failure must not silently disable the scheduler.
+            self.failed = True
+            self.stop.set()
 
     async def record_stream(self, request_id, sequence, text):
         return self.core.stream(request_id, sequence, text)
 
     async def execute(self, request_id, payload, script, cancel):
+        worker = None
         try:
             request = self.core.request_status(request_id)["request"]
             if request["status"] != "in_flight":
@@ -311,9 +343,15 @@ class CoreService:
                     accepted = asyncio.run_coroutine_threadsafe(self.record_stream(request_id, sequence, text), loop).result(timeout=IO_TIMEOUT)
                     if not accepted:
                         raise StoreError("Stream is no longer active.")
-                operation = (self.mesh.complete(request, payload) if request["provider"].startswith("relay:")
-                    else asyncio.to_thread(self.registry.complete, request["provider"], request["model"], script, payload, cancel, on_chunk))
-                raw = await asyncio.wait_for(operation, timeout=remaining)
+                if request["provider"].startswith("relay:"):
+                    raw = await asyncio.wait_for(self.mesh.complete(request, payload), timeout=remaining)
+                else:
+                    worker = asyncio.create_task(asyncio.to_thread(self.registry.complete, request["provider"],
+                        request["model"], script, payload, cancel, on_chunk))
+                    done, _ = await asyncio.wait((worker,), timeout=remaining)
+                    if not done:
+                        raise TimeoutError
+                    raw = worker.result()
             except TimeoutError:
                 cancel.set()
                 self.registry.cancel(request["provider"], request_id)
@@ -326,6 +364,8 @@ class CoreService:
                 raise
             except OutputLimitExceeded:
                 self.core.fail_request(request_id, "output_limit", "failed")
+            except InvalidReply:
+                self.core.fail_request(request_id, "invalid_reply", "rejected")
             except CapabilityUnavailable:
                 self.registry.entries[request["provider"]].update(streaming=False, ready=False, reason="streaming_unsupported")
                 self.core.fail_request(request_id, "streaming_unavailable", "failed")
@@ -337,12 +377,23 @@ class CoreService:
             self.failed = True
             self.stop.set()
         finally:
-            self.jobs.pop(request_id, None)
-            self.pump()
+            try:
+                if worker is not None:
+                    # A cancelled asyncio waiter cannot stop a running thread.
+                    # Keep its slot (and the event loop for callbacks) until it exits.
+                    drained = asyncio.gather(worker, return_exceptions=True)
+                    try:
+                        await asyncio.shield(drained)
+                    except asyncio.CancelledError:
+                        await drained
+                        raise
+            finally:
+                self.jobs.pop(request_id, None)
+                self.pump()
 
     async def handle(self, reader, writer):
         current = asyncio.current_task()
-        if len(self.clients) >= MAX_CLIENTS:
+        if self.stopping or len(self.clients) >= MAX_CLIENTS:
             writer.transport.abort()
             return
         self.clients.add(current)
@@ -405,19 +456,24 @@ class CoreService:
             for sig in (signal.SIGINT, signal.SIGTERM):
                 loop.add_signal_handler(sig, self.stop.set)
                 signals.append(sig)
-            print('{"ready":true,"protocol":2}', flush=True)
+            print(json.dumps({"ready": True, "protocol": PROTOCOL_VERSION}, separators=(",", ":")), flush=True)
             inventory_task = asyncio.create_task(self.inventory_loop())
             await self.stop.wait()
         finally:
             self.stopping = True
+            if server:
+                server.close()
+            clients = list(self.clients)
+            for client in clients:
+                client.cancel()
+            await asyncio.gather(*clients, return_exceptions=True)
+            if server:
+                await server.wait_closed()
+            listener.close()
             await self.mesh.close()
             if inventory_task:
                 inventory_task.cancel()
                 await asyncio.gather(inventory_task, return_exceptions=True)
-            if server:
-                server.close()
-                await server.wait_closed()
-            listener.close()
             # Persist interruption while the store is still exclusively owned.
             try:
                 self.core.recover()
@@ -427,10 +483,6 @@ class CoreService:
                     cancel.set()
                     job.cancel()
                 await asyncio.gather(*(job for job, _ in jobs), return_exceptions=True)
-                clients = list(self.clients)
-                for client in clients:
-                    client.cancel()
-                await asyncio.gather(*clients, return_exceptions=True)
                 for sig in signals:
                     loop.remove_signal_handler(sig)
                 try:
@@ -444,5 +496,6 @@ class CoreService:
 
 
 def serve(state_dir, *, relay_bind=None):
+    require_owner_transport()
     with Store(state_dir) as store:
         asyncio.run(CoreService(store, relay_bind=relay_bind).run())

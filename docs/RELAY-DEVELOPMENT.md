@@ -11,9 +11,17 @@ remote-hardware acceptance gate remain open.
 
 ## Install and pair
 
-Core still runs on macOS. Relay targets Windows and macOS, using Python 3.11+ with
-SQLite 3.37+, an OpenSSL executable on PATH, and an already-running local Ollama
-engine. No Python runtime packages are installed. Build the portable Relay on the
+Upgrade Core and the packaged Relay together to **Relay protocol 4**. Peers must
+match exactly; there is no version downgrade or inferred support for older
+inventory. Existing pairing identities/configuration remain usable. Owner IPC
+remains version 2; update Desktop for role-aware selectors.
+
+The commands below use the macOS Core host. For a Windows Core host, use
+[Windows Desktop's Relay controls](../desktop/windows/README.md#relay-devices).
+Relay targets Windows and macOS, using Python 3.11+ with TLS 1.3 support,
+SQLite 3.37+, OpenSSL (on PATH on macOS; on Windows,
+[select a trusted installation](WINDOWS-RELAY.md#select-openssl)), and an
+already-running local Ollama engine. No Python runtime packages are installed. Build the portable Relay on the
 development Mac:
 
 ```sh
@@ -22,9 +30,10 @@ development Mac:
 
 Copy `relay/dist/charis-relay.pyz` to the remote machine and run it using Python.
 The zipapp excludes Core, the owner client and the Core database implementation.
-It never installs a service, downloads weights or starts an inference engine.
+The default HTTP path never installs a service, downloads weights or starts an inference engine.
 Record the transferred artifact's SHA-256 and `openssl version` in the remote
-checklist. Physical Mac-to-Windows connectivity still needs validation.
+checklist. [Two-device Mac-to-Windows connectivity was validated](WINDOWS-LAN-VALIDATION.md);
+the laptop and full three-device exercise remain open.
 
 After finishing active work and stopping Core normally, initialize its identity
 once, using the same state directory as the existing service:
@@ -36,7 +45,8 @@ once, using the same state directory as the existing service:
 ```
 
 Replace `MAC_LAN_IP` with the Mac's explicit interface address. Omit `--relay-bind`
-to keep remote listening disabled. For local tests use `127.0.0.1`; port `0`
+to keep remote listening disabled. Wildcard and multicast addresses are refused.
+For local tests use `127.0.0.1`; port `0`
 requests an automatically assigned port, returned in the invitation. Owner commands
 remain on the existing private Unix socket and are never served by the TLS port.
 
@@ -65,15 +75,38 @@ py -3 .\charis-relay.pyz status
 Relay defaults to `%LOCALAPPDATA%\CharisRelay` on Windows and
 `~/Library/Application Support/CharisRelay` on macOS. `--state-dir` precedes the
 command when using a different location. New Windows state directories receive a
-protected ACL for the current user and LocalSystem. Existing state must be owned
-by the current user and grant access only to that user, LocalSystem or local
-administrators; unsupported ACLs, links and reparse points are refused. POSIX state
-uses 0700 directories and 0600 regular files. Windows ACL checks are part of the
-pending remote validation.
+protected ACL for the current user and LocalSystem. Existing Windows state must
+be owned by the current user and have a protected DACL with no inherited entries.
+Explicit allows may name only the current user, LocalSystem or local administrators.
+Reads and writer locks use the same handles checked for type, links, ownership and ACL.
+Charis does not reown or repair rejected state. POSIX state
+uses 0700 directories and 0600 regular files. On macOS, the state directory,
+configuration, lock and attempt database (including SQLite sidecars) must have
+no extended ACL. Even the lock-free `status` checks the directory and config
+before reading. See [macOS state folder guidance](DESKTOP-DEVELOPMENT.md#build-and-open-desktop).
+
+Use a local path whose parents other accounts cannot replace. Core and Relay
+storage reject linked ancestors (including Windows junctions); the standard macOS
+`/var` and `/tmp` aliases may stand for their `/private` counterparts. Missing
+parent directories are created privately. SQLite takes a filename, not the
+verified file descriptor: reopening the database and rollback journal relies on
+the private directory, trusted parents, and the Core or Relay writer lock. These
+checks do not defend against the owner, an administrator or a compromised OS.
+
+On all supported platforms the attempt database is created privately and any
+existing `-journal`, `-wal` and `-shm` files are checked before SQLite opens it.
+On Windows, the checked rollback journal is retained in `TRUNCATE` mode; on POSIX
+SQLite creates it with the database's `0600` permissions. Temporary SQL tables
+and indexes are kept in memory; transaction recovery still uses disk.
 
 Joining consumes the invitation atomically and creates a **pending** device with a
-distinct client certificate. Compare the fingerprint displayed on the Relay machine
-with the pending device on the Mac, then approve the exact value locally:
+distinct client certificate. After TLS, certificate-less connections can only pair:
+Core reads at most 16 KiB for the join, admits up to eight at once (two per source
+address), and limits new pairing connections per five seconds. These limits do not
+consume the 32 separate slots for approved certificate fingerprints. TLS handshake
+and operating-system network capacity are still shared. Compare the fingerprint
+displayed on the Relay machine with the pending device on the Mac, then approve
+the exact value locally:
 
 ```sh
 .venv/bin/python -m charis --state-dir /private/path/to/core devices
@@ -109,9 +142,19 @@ One model is configured per Relay in this increment. Inventory distinguishes a
 loaded model from an unavailable one using Ollama's `/api/ps`; context length is
 reported only when the engine supplies it. Unloaded models are not advertised as
 ready. Heartbeats refresh every five seconds and readiness expires after twenty.
+Core accepts at most two inventories and two pings per device in a five-second
+window, allowing a quick reconnect without allowing repeated database updates.
 Core retains device identity, last contact, last model and an inventory revision;
 restart displays saved placements as offline until a new authenticated report.
-Each request persists its actual provider, model and device before dispatch.
+Each fresh report lists the adapter's supported `roles`: `answer` (ordinary
+chat), `main` (both a structured delegation proposal and post-review synthesis),
+and/or `reviewer` (scoped review). The HTTP adapter supports all three work
+formats; the managed Windows CPU adapter supports only `answer` and `reviewer`.
+This is not a guarantee of correct model output. Offline, stale and revoked
+Relay placements have no current roles. Core checks both placements when
+saving reviewer settings, and rechecks the role of each queued request before
+creating the attempt or spending a call. No automatic rerouting occurs.
+Each dispatched request persists its actual provider, model and device.
 
 Each Relay accepts one active attempt and rejects a second with `busy`. Core queues
 same-device work without charging a call until dispatch. Relay rechecks loaded
@@ -145,11 +188,16 @@ explicit `retry-queue`. Core restart preserves the same recovery rules. Durable
 Relay journals contain attempt IDs/outcomes only and refuse duplicate dispatch
 with an uncertain outcome, including after Relay restart; results are not replayed.
 Each device identity has its own journal, capped at 10,000 attempts and 16 MiB.
+After the final slot is used, Relay finishes that attempt and stops rather than
+reconnecting or forgetting duplicate IDs. Revoke the old device, disconnect
+locally, and pair again under a new identity before sending more work.
 
-Cancellation closes the selected Relay connection and its single HTTP request.
+Cancellation closes the selected Relay connection and its single active request;
+there is no separate wire `cancel` message.
 The shared inference server stays running. GPU compute cancellation is unverified;
 closing a socket does not prove immediate computation termination. Relay waits for
-the HTTP worker to exit before releasing local capacity.
+the worker to exit and journals the attempt before sending a terminal result or
+error. Frames from the heartbeat and the worker share one serialized writer.
 
 To remove a Relay, revoke it on Core, stop its `serve` process with Ctrl-C, then run
 `py -3 .\charis-relay.pyz disconnect`. This deletes its OS credential and public
@@ -162,10 +210,16 @@ after stopping Relay. Read-only `status` works while `serve` holds the state loc
 Private key material is stored in macOS Keychain or Windows Credential Manager,
 with no plaintext-file fallback. Temporary OpenSSL/TLS files contain encrypted PEM;
 their random passwords travel through private stdin or memory, never argv or disk.
+The temporary directory is private at creation, including an explicit protected
+ACL on Windows. The macOS backend serializes Keychain calls across vault instances.
 The OS credential entry holds the encrypted key and password together. Tests inject
 an in-memory vault and do not access the real Keychain. The opt-in live runner creates
 and removes its own real Keychain items.
 
+The listener, paired Relay and pinned bootstrap client require TLS 1.3; Core
+does not issue session tickets. New leaf certificates require a signed request
+with a named P-256 key and the exact role subject (`CN=charis-core` or
+`CN=charis-relay`). Core supplies the certificate extensions, not the requester.
 Core and Relay certificates expire after 90 days; the local CA expires after one
 year. Automatic certificate rotation is not implemented. Expired certificates fail
 closed; Relay client renewal uses revocation and a new invitation. Core identity
@@ -181,10 +235,9 @@ Windows credential backend uses the current user's
 
 ## Local verification
 
-Milestone 4 adds reviewer work envelopes and uses Relay protocol **2**. Rebuild and
-update Core and Relay together; older protocol-1 Relays fail closed. Pairing identity
-and configuration files remain usable. See [reviewer delegation](REVIEWER-DELEGATION.md)
-for scoped context, parent/child recovery and the separate live review validation.
+Historical milestone 4 used Relay protocol 2 for reviewer envelopes. Its
+recorded results below are not a protocol 4 test. See
+[reviewer delegation](REVIEWER-DELEGATION.md) for the current setup and scope.
 
 Verified on 7 December 2026: **103 offline tests**, **seven native checks**, the
 Desktop/Core integration exercise, standalone package startup/failure exit codes,
@@ -223,17 +276,18 @@ For an explicitly idle, already-loaded real model:
 ```
 
 This creates separate Core and packaged Relay processes, uses real OS credentials,
-streams a bundled synthetic answer, revokes during another live request and observes
-reconnect denial. It removes its state and credentials and does not touch another
+streams a bundled synthetic answer, revokes during another live request and checks
+that the device is disconnected at follow-up. This does not observe a rejected
+reconnect handshake. It removes its state and credentials and does not touch another
 Core or stop the inference engine. See the [local validation evidence](evidence/2026-12-07-relay-qwen3.json).
 This is loopback validation on one Mac, not a Windows or multi-device pass.
-## Relay protocol 3 readiness update
+## Cold-start readiness
 
-Core and Relay must now be upgraded together. Protocol 3 separates `ready`
+Protocol 4 retains the distinction introduced in protocol 3 between `ready`
 (able to accept a request) from `loaded` (weights currently resident). Existing
 HTTP adapters report readiness only for an already loaded model. A managed
 per-request worker can report ready with loaded false. Neither field authorizes
-private material. Version 2 and earlier Relays fail closed before dispatch.
+private material; neither do the advertised roles.
 
 An opt-in [contained Windows CPU provider](WINDOWS-CONTAINMENT.md) now exercises
 this path. The [containment status](CONTAINMENT-STATUS.md) distinguishes tested

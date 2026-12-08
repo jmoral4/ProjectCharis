@@ -1,8 +1,48 @@
-"""Transactional schema-1 to schema-2 migration, preserving canonical records."""
+"""Versioned Core schema migrations, preserving canonical records."""
 
 import os
 import sqlite3
 import uuid
+
+from .errors import StoreError
+
+
+def validate_schema(connection, version):
+    """Check the application-visible v3+ schema before migrating or serving it."""
+    columns = {
+        "metadata": "key value",
+        "tasks": "id session_id objective state revision active_turn_id checkpoint_event_id",
+        "sessions": "id owner history_cursor provider model device title mode fixture_id",
+        "queue_items": "id task_id command question new_turn script provider model device state request_id reason created_at",
+        "turns": "id task_id number input state remaining_calls deadline active_request_id",
+        "requests": "id task_id turn_id revision provider model scenario deadline status outcome context_refs created_at device stream_sequence stream_bytes",
+        "events": "id session_id task_id sequence turn_id request_id origin kind content time",
+        "audit": "id task_id event_id request_id operation outcome reason_code time",
+    }
+    if version >= 4:
+        columns.update(devices="id label fingerprint certificate state created_at last_seen model inventory_revision",
+                       invitations="digest expires_at consumed_by")
+    if version >= 5:
+        columns["tasks"] += " parent_task_id parent_turn_id"
+        columns.update(delegations="id parent_task_id parent_turn_id child_task_id state provider model device excerpt criteria instructions result_event_id continuation_queue_id parent_answer_event_id revision",
+                       review_settings="session_id provider model device excerpt criteria main_instructions reviewer_instructions")
+    tables = {row[0] for row in connection.execute(
+        "SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND strict=1")}
+    for table, names in columns.items():
+        present = {row[1] for row in connection.execute(f"PRAGMA main.table_info({table})")}
+        if table not in tables or present != set(names.split()):
+            raise StoreError(f"Incompatible schema: expected the {table} table and its versioned columns.")
+    ids = connection.execute("""SELECT CASE WHEN length(CAST(value AS BLOB))<=128 THEN value END
+                                FROM metadata WHERE key='store_id' LIMIT 2""").fetchall()
+    if (len(ids) != 1 or not isinstance(ids[0][0], str) or len(ids[0][0]) != 32
+            or any(c not in "0123456789abcdef" for c in ids[0][0])):
+        raise StoreError("Invalid or missing store identity.")
+    if version >= 6:
+        links = {}
+        for key, seq, table, source, target, *_ in connection.execute("PRAGMA main.foreign_key_list(tasks)"):
+            links.setdefault(key, set()).add((seq, table, source, target))
+        if {(0, "turns", "parent_task_id", "task_id"), (1, "turns", "parent_turn_id", "id")} not in links.values():
+            raise StoreError("Incomplete schema: missing task/parent-turn constraint.")
 
 
 def owner_id():
@@ -238,3 +278,31 @@ def migrate_to_v5(connection):
     if connection.execute("PRAGMA foreign_key_check").fetchone():
         raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
     connection.execute("PRAGMA user_version = 5")
+
+
+def migrate_to_v6(connection):
+    """Bind review children to a turn of their declared parent, including existing rows."""
+    connection.execute("""CREATE TABLE tasks_v6 (
+        id INTEGER PRIMARY KEY,
+        session_id INTEGER NOT NULL REFERENCES sessions(id),
+        objective TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('ready','running','waiting','paused','cancelled','blocked','completed')),
+        revision INTEGER NOT NULL CHECK(revision > 0),
+        active_turn_id INTEGER,
+        checkpoint_event_id INTEGER,
+        parent_task_id INTEGER REFERENCES tasks(id),
+        parent_turn_id INTEGER,
+        UNIQUE(session_id,id),
+        CHECK((parent_task_id IS NULL) = (parent_turn_id IS NULL)),
+        FOREIGN KEY(id,active_turn_id) REFERENCES turns(task_id,id) DEFERRABLE INITIALLY DEFERRED,
+        FOREIGN KEY(id,checkpoint_event_id) REFERENCES events(task_id,id) DEFERRABLE INITIALLY DEFERRED,
+        FOREIGN KEY(parent_task_id,parent_turn_id) REFERENCES turns(task_id,id)
+    ) STRICT""")
+    connection.execute("""INSERT INTO tasks_v6
+        SELECT id,session_id,objective,state,revision,active_turn_id,checkpoint_event_id,parent_task_id,parent_turn_id
+        FROM tasks""")
+    connection.execute("DROP TABLE tasks")
+    connection.execute("ALTER TABLE tasks_v6 RENAME TO tasks")
+    if connection.execute("PRAGMA foreign_key_check").fetchone():
+        raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
+    connection.execute("PRAGMA user_version = 6")

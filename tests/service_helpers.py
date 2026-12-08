@@ -1,15 +1,34 @@
 """Own every test service process and its pipes, including on assertion failure."""
 
 import json
+import os
 from pathlib import Path
 import select
 import subprocess
 import sys
+import unittest
 
 from charis.store import StoreError
 
 
 ROOT = Path(__file__).resolve().parents[1]
+requires_owner_socket = unittest.skipUnless(os.name == "posix", "Core CLI requires a POSIX owner socket")
+
+
+class MemoryVault:
+    def __init__(self):
+        self.keys = {}
+
+    def put(self, identity, secret):
+        if identity in self.keys:
+            raise StoreError("Duplicate key")
+        self.keys[identity] = secret
+
+    def get(self, identity):
+        return self.keys[identity]
+
+    def delete(self, identity):
+        del self.keys[identity]
 
 
 class CoreProcess:

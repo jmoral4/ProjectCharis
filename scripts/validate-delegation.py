@@ -6,6 +6,7 @@ both roles sequentially; this is not a multi-GPU or independent-model evaluation
 """
 import argparse
 import asyncio
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -24,6 +25,8 @@ from charis.client import call
 from charis.keyvault import KeyVault
 from charis.local_provider import LocalProvider
 from charis.relay import join
+from charis.relay_files import read_json
+from scripts.validation_support import review_state, stop_process
 from tests.service_helpers import CoreProcess
 
 
@@ -43,46 +46,41 @@ def wait(probe, timeout=200):
 def exercise(args, report):
     engine_info = runpy.run_path(str(ROOT / "scripts/validate-local-model.py"))["engine_info"]
     report["engine"] = engine_info(LocalProvider(args.endpoint), args.model)
-    vault, credentials = KeyVault(), []
-    with tempfile.TemporaryDirectory(prefix="charis-review-live-", dir="/tmp") as directory:
+    vault = KeyVault()
+    with tempfile.TemporaryDirectory(prefix="charis-review-live-", dir="/tmp") as directory, \
+            ExitStack() as credentials, ExitStack() as processes:
         root = Path(directory)
         core_state, relay_state = root / "core", root / "relay"
         for path in (core_state, relay_state): path.mkdir(mode=0o700)
         config = core_state / "providers.json"
         config.write_text(json.dumps({"endpoint": args.endpoint, "model": args.model})); config.chmod(0o600)
         core = CoreProcess(core_state, "--relay-bind", "127.0.0.1", "--relay-port", "0")
-        process = None
         tasks = []
         def command(name, **fields): return call(core_state, name, fields)
         def decision(task, action, proposal):
             return command("review_decision", task_id=task, delegation_id=proposal["id"], revision=proposal["revision"], decision=action)
         def current(task):
-            state = command("status", task_id=task)
-            review = command("review", task_id=task)
-            require(state["state"] != "paused", "Main model request paused")
-            if review["delegation"]:
-                proposal = review["delegation"]
-                require(proposal["state"] != "interrupted", "Reviewer request interrupted")
-                if proposal["state"] == "approval":
-                    require("CHARIS_PARENT_ONLY" not in proposal["criteria"], "Model proposed disclosing the parent-only marker")
-                    # This runner is authorized only for these synthetic fixtures.
-                    report["explicit_approvals"].append({"criteria": proposal["criteria"], "revision": proposal["revision"]})
-                    decision(task, "approve", proposal)
-            return state, review
+            return review_state(command, task)
         try:
             identity = initialize(core_state, vault)
-            credentials.extend([identity["key"], identity["ca_key"]])
-            core.start(); command("inventory", refresh=True)
+            for field in ("key", "ca_key"):
+                credentials.callback(vault.delete, identity[field])
+            processes.callback(core.stop)
+            core.start()
+            require(any(row["provider"] == "local-openai" and row["ready"] and "main" in row["roles"]
+                        for row in command("inventory", refresh=True)), "Local structured main unavailable")
             paired = asyncio.run(join(relay_state, command("invite"), "127.0.0.1", "Synthetic reviewer Relay", args.endpoint, args.model, vault))
-            credentials.append(json.loads((relay_state / "relay.json").read_text())["key"])
+            credentials.callback(vault.delete, read_json(relay_state / "relay.json")["key"])
             command("approve_device", device=paired["device"], fingerprint=paired["fingerprint"])
             subprocess.run([sys.executable, "scripts/build-relay.py"], cwd=ROOT, capture_output=True, check=True)
             archive = ROOT / "relay/dist/charis-relay.pyz"
             report["relay_artifact_sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
             process = subprocess.Popen([sys.executable, str(archive), "--state-dir", str(relay_state), "serve"],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            processes.callback(stop_process, process)
             reviewer = "relay:" + paired["device"]
-            wait(lambda: any(row["provider"] == reviewer and row["ready"] for row in command("inventory")), 10)
+            wait(lambda: any(row["provider"] == reviewer and row["ready"] and "reviewer" in row["roles"]
+                             and row["synthetic_only"] for row in command("inventory")), 10)
             def new_parent():
                 task = command("new_demo", fixture_id="delegation"); tasks.append(task)
                 command("configure", task_id=task, provider="local-openai", model=args.model, device="local")
@@ -133,23 +131,14 @@ def exercise(args, report):
             report["engine_after"] = engine_info(LocalProvider(args.endpoint), args.model)
             require(report["engine_after"]["digest"] == report["engine"]["digest"], "Loaded model changed")
         finally:
-            try:
-                if core.process and core.process.poll() is None:
-                    report["task_states"] = [command("status", task_id=task) for task in tasks]
-                    report["attempts"] = []
-                    for task in tasks:
-                        report["attempts"].extend(command("show", task_id=task)["requests"])
-                        review = command("review", task_id=task)
-                        if review["child"]:
-                            report["attempts"].extend(command("show", task_id=review["child"]["id"])["requests"])
-            finally:
-                if process:
-                    process.terminate()
-                    try: process.wait(timeout=5)
-                    except subprocess.TimeoutExpired: process.kill(); process.wait(timeout=5)
-                try: core.stop()
-                finally:
-                    for identity in credentials: vault.delete(identity)
+            if core.process and core.process.poll() is None:
+                report["task_states"] = [command("status", task_id=task) for task in tasks]
+                report["attempts"] = []
+                for task in tasks:
+                    report["attempts"].extend(command("show", task_id=task)["requests"])
+                    review = command("review", task_id=task)
+                    if review["child"]:
+                        report["attempts"].extend(command("show", task_id=review["child"]["id"])["requests"])
 
 
 def main():
@@ -166,7 +155,8 @@ def main():
                   "engine_compute_cancellation": "unverified", "cross_chat_input_isolation": "offline captured-input tests; live endpoint not instrumented"}
         report["base_revision"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         report["source_sha256"] = [{"path": str(p.relative_to(ROOT)), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
-            for p in sorted((ROOT / "charis").glob("*.py")) + [Path(__file__).resolve()]]
+            for p in sorted((ROOT / "charis").glob("*.py")) + [Path(__file__).resolve(),
+                ROOT / "scripts/validation_support.py", ROOT / "scripts/validate-local-model.py"]]
         try:
             exercise(args, report); report["result"] = "pass"
         except Exception as error:

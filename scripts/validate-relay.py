@@ -5,6 +5,7 @@ Only bundled synthetic conversations are used; no existing Charis store is opene
 """
 import argparse
 import asyncio
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -23,6 +24,8 @@ from charis.client import call
 from charis.keyvault import KeyVault
 from charis.local_provider import LocalProvider
 from charis.relay import join
+from charis.relay_files import read_json
+from scripts.validation_support import stop_process
 from tests.service_helpers import CoreProcess
 
 
@@ -42,28 +45,31 @@ def exercise(args, report):
     engine_info = runpy.run_path(str(ROOT / "scripts/validate-local-model.py"))["engine_info"]
     report["engine"] = engine_info(LocalProvider(args.endpoint), args.model)
     vault = KeyVault()
-    identities = []
-    with tempfile.TemporaryDirectory(prefix="charis-relay-live-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="charis-relay-live-", dir="/tmp") as directory, \
+            ExitStack() as credentials:
         root = Path(directory)
         core_state, relay_state = root / "core", root / "relay"
         for path in (core_state, relay_state): path.mkdir(mode=0o700)
-        relay_process = None
         core = CoreProcess(core_state, "--relay-bind", "127.0.0.1", "--relay-port", "0")
         def command(name, **fields): return call(core_state, name, fields)
-        try:
+        with ExitStack() as processes:
             identity = initialize(core_state, vault)
-            identities.extend([identity["key"], identity["ca_key"]])
+            for field in ("key", "ca_key"):
+                credentials.callback(vault.delete, identity[field])
+            processes.callback(core.stop)
             core.start()
             paired = asyncio.run(join(relay_state, command("invite"), "127.0.0.1", "Local Relay smoke",
                                       args.endpoint, args.model, vault))
-            relay_config = json.loads((relay_state / "relay.json").read_text())
-            identities.append(relay_config["key"])
+            relay_config = read_json(relay_state / "relay.json")
+            credentials.callback(vault.delete, relay_config["key"])
             command("approve_device", device=paired["device"], fingerprint=paired["fingerprint"])
             subprocess.run([sys.executable, "scripts/build-relay.py"], cwd=ROOT, check=True, capture_output=True)
             relay_process = subprocess.Popen([sys.executable, str(ROOT / "relay/dist/charis-relay.pyz"),
                 "--state-dir", str(relay_state), "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            processes.callback(stop_process, relay_process)
             provider = "relay:" + paired["device"]
-            wait(lambda: any(row["provider"] == provider and row["ready"] for row in command("inventory")))
+            wait(lambda: any(row["provider"] == provider and row["ready"] and "answer" in row["roles"]
+                             and row["synthetic_only"] for row in command("inventory")))
             report["checks"]["pair_approve_packaged_relay_mtls"] = "pass"
             task = command("new_demo", fixture_id="storage")
             command("configure", task_id=task, provider=provider, model=args.model, device=paired["device"])
@@ -89,19 +95,12 @@ def exercise(args, report):
             command("revoke_device", device=paired["device"])
             revoked = command("request_status", request_id=review_id)
             require(revoked["request"]["status"] == "invalidated" and revoked["request"]["outcome"] == "device_revoked", "Revocation did not invalidate request")
-            time.sleep(6)  # Allow the packaged Relay to attempt reconnect once.
+            time.sleep(6)
             require(not command("devices")[0]["connected"], "Revoked Relay reconnected")
             require(command("status", task_id=review)["state"] == "paused", "Revoked work continued")
-            report["checks"]["live_revoke_and_reconnect_denial"] = "pass"
+            report["checks"]["live_revoke_and_disconnected_at_followup"] = "pass"
+            report["reconnect_attempt_denial"] = "unverified: no rejected handshake observed"
             require(engine_info(LocalProvider(args.endpoint), args.model)["digest"] == report["engine"]["digest"], "Model digest changed")
-        finally:
-            if relay_process:
-                relay_process.terminate()
-                try: relay_process.wait(timeout=5)
-                except subprocess.TimeoutExpired: relay_process.kill(); relay_process.wait(timeout=5)
-            core.stop()
-            # Remove only this exercise's credential IDs, never existing identities.
-            for identity in identities: vault.delete(identity)
 
 
 def main():
@@ -117,7 +116,8 @@ def main():
                   "checks": {}, "result": "fail", "windows_and_remote_hosts": "unverified",
                   "containment": "unverified", "engine_compute_cancellation": "unverified"}
         report["source_sha256"] = [{"path": str(p.relative_to(ROOT)), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
-            for p in sorted((ROOT / "charis").glob("*.py")) + [Path(__file__).resolve()]]
+            for p in sorted((ROOT / "charis").glob("*.py")) + [Path(__file__).resolve(),
+                ROOT / "scripts/validation_support.py", ROOT / "scripts/validate-local-model.py"]]
         try:
             exercise(args, report)
             report["result"] = "pass"

@@ -4,11 +4,12 @@ import socket
 import time
 
 from .ipc import (IO_TIMEOUT, MAX_COMMAND_BYTES, MAX_RESPONSE_BYTES, PROTOCOL_VERSION,
-                  ProtocolError, check_socket, encode, frame, receive, require_owner, socket_path)
+                  ProtocolError, check_socket, encode, frame, receive, require_owner, require_owner_transport, socket_path)
 from .store import StoreError
 
 
 def call(state_dir, command, args):
+    require_owner_transport()
     path = socket_path(state_dir)
     raw = encode({"v": PROTOCOL_VERSION, "command": command, "args": args}, MAX_COMMAND_BYTES)
     try:

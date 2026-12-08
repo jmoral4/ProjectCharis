@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from charis.client import call
 from charis.local_provider import LocalProvider
+from charis.provider import ProviderError
 from charis.store import StoreError
 from tests.service_helpers import CoreProcess
 
@@ -42,7 +43,10 @@ def engine_info(adapter, model):
         finally:
             connection.close()
     version = get("/api/version")["version"]
-    loaded = next((item for item in get("/api/ps")["models"] if item.get("name") == model), None)
+    try:
+        loaded = adapter.resident_model(model)
+    except ProviderError:
+        raise RuntimeError("Cannot verify model residency from Ollama's running-model inventory") from None
     require(loaded is not None, "Selected model is not already loaded; no inference sent")
     require(isinstance(loaded.get("digest"), str) and loaded["digest"], "Missing loaded model digest")
     return {"engine": "Ollama", "version": version, "model": model,

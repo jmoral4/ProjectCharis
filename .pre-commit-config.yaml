@@ -11,14 +11,14 @@ repos:
       - id: secrets-staged
         name: Scan staged changes for secrets
         language: system
-        entry: gitleaks git --staged --redact --verbose --no-banner
+        entry: gitleaks git --config=.gitleaks.toml --staged --redact --verbose --no-banner
         pass_filenames: false
         always_run: true
         stages: [pre-commit]
       - id: secrets-history
         name: Scan Git history for secrets
         language: system
-        entry: gitleaks git --redact --verbose --no-banner --log-opts="--all --full-history -m"
+        entry: gitleaks git --config=.gitleaks.toml --redact --verbose --no-banner --log-opts="--all --full-history -m"
         pass_filenames: false
         always_run: true
         stages: [pre-push]

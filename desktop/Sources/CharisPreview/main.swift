@@ -1,13 +1,27 @@
 import AppKit
 import CharisDesktopKit
+import Darwin
 import SwiftUI
 
 @main
 struct PreviewMain {
-    @MainActor static func main() throws {
+    @MainActor static func main() {
+        let options: PreviewOutput
+        do { options = try PreviewOutput(Array(CommandLine.arguments.dropFirst())) }
+        catch {
+            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            exit(EX_USAGE)
+        }
+        do { print(try options.write(render(reviewing: options.reviewing)).path) }
+        catch {
+            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+
+    @MainActor private static func render(reviewing: Bool) throws -> Data {
         _ = NSApplication.shared
         NSApplication.shared.setActivationPolicy(.accessory)
-        let reviewing = CommandLine.arguments.contains("--review")
         let model = reviewing ? ChatStore.reviewPreview() : ChatStore.preview()
         let root = DesktopView(store: model).preferredColorScheme(.light)
         let view = NSHostingView(rootView: root)
@@ -26,8 +40,6 @@ struct PreviewMain {
         view.cacheDisplay(in: captureBounds, to: bitmap)
         guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CoreError("Could not encode preview.") }
         window.orderOut(nil)
-        let path = CommandLine.arguments.dropFirst().first ?? "/private/tmp/charis-desktop-preview.png"
-        try png.write(to: URL(fileURLWithPath: path))
-        print(path)
+        return png
     }
 }

@@ -9,8 +9,8 @@ import unittest
 
 from charis.store import Store, StoreError
 from charis.core import Core
-from charis.provider import ScriptedProvider
-from tests.service_helpers import restarted_cli
+from charis.provider import MAX_MESSAGE_BYTES, ScriptedProvider
+from tests.service_helpers import requires_owner_socket, restarted_cli
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,6 +29,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    @requires_owner_socket
     def test_cli_session_turns_and_followup_survive_restart(self):
         self.assertEqual(self.ok("new", text="Synthetic objective"), 1)
         first = self.ok("run", "1")
@@ -47,6 +48,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(self.ok("show", "1"), saved)
         self.assertEqual(len(self.ok("status")), 1)
 
+    @requires_owner_socket
     def test_failure_resume_and_terminal_cancel(self):
         self.ok("new", text="Synthetic objective")
         self.assertEqual(self.ok("run", "1", "--script", "fail")["state"], "paused")
@@ -64,6 +66,7 @@ class ExecutionTests(unittest.TestCase):
             self.assertNotEqual(self.cli(command, "1", text="No").returncode, 0)
         self.assertEqual(self.ok("show", "1"), before)
 
+    @requires_owner_socket
     def test_crashes_at_dispatch_and_result_boundaries(self):
         for phase in ("before_dispatch_commit", "after_dispatch_commit", "after_provider",
                       "before_result_commit", "after_result_commit"):
@@ -96,6 +99,7 @@ with Store(sys.argv[1]) as store:
                     self.assertFalse(any(e["kind"] == "answered" for e in saved["events"]))
                 self.assertEqual(self.ok("show", "1"), saved)
 
+    @requires_owner_socket
     def test_budget_exhaustion_requires_explicit_new_turn(self):
         self.ok("new", text="Budget fixture")
         self.ok("run", "1", "--script", "fail")
@@ -169,7 +173,7 @@ with Store(sys.argv[1]) as store:
                     def complete(self, payload):
                         now[0] += elapsed
                         return ScriptedProvider().complete(payload)
-                with Store(directory) as store:
+                with Store(Path(directory) / "state") as store:
                     core = Core(store, clock=lambda: now[0], provider=TimedProvider())
                     task_id = core.new("Call deadline")
                     self.assertEqual(core.run(task_id)["state"], expected)
@@ -230,7 +234,8 @@ with Store(sys.argv[1]) as store:
             self.assertEqual(failed["session"]["provider"], "scripted")
             core.resume(task_id)
             self.assertEqual(core.status(task_id)["state"], "waiting")
-        self.assertEqual(self.ok("status", "1")["provider"], "scripted")
+        with Store(self.state) as reopened:
+            self.assertEqual(Core(reopened).status(task_id)["provider"], "scripted")
 
     def test_checkpoint_excerpt_boundary_preserves_full_stored_answer(self):
         for text, truncated in (("x" * 8192, False), ("x" * 8193, True), ("x" * 8191 + "é", True)):
@@ -241,7 +246,7 @@ with Store(sys.argv[1]) as store:
                         captured.append(json.loads(payload))
                         return json.dumps({"v": 1, "request_id": captured[-1]["request_id"],
                                            "op": "answer", "text": text, "refs": []}, ensure_ascii=False).encode()
-                with Store(directory) as store:
+                with Store(Path(directory) / "state") as store:
                     core = Core(store, provider=LongAnswerProvider())
                     task_id = core.new("Excerpt fixture")
                     core.run(task_id)
@@ -253,15 +258,33 @@ with Store(sys.argv[1]) as store:
                     answers = [json.loads(e["content"])["text"] for e in core.show(task_id)["events"] if e["kind"] == "answered"]
                     self.assertEqual(answers, [text, text])
 
-    def test_oversized_request_rolls_back_without_charging_or_dispatching(self):
+    def test_first_turn_checks_encoded_boundary_before_saving(self):
         with Store(self.state) as store:
             core = Core(store)
-            task_id = core.new("x" * (64 * 1024))
+            prefix = "é\n"
+            _, small = core.prepare(core.new(prefix), "run")
+            objective = prefix + "x" * (MAX_MESSAGE_BYTES - len(small))
+            task_id = core.new(objective)
+            _, exact = core.prepare(task_id, "run")
+            self.assertEqual(len(exact), MAX_MESSAGE_BYTES)
+            self.assertEqual(json.loads(exact)["objective"], objective)
+            self.assertEqual(core.show(task_id)["turns"][0]["input"], objective)
+            before = core.status()
+            with self.assertRaisesRegex(StoreError, "first request"):
+                core.new(objective + "x")
+            self.assertEqual(core.status(), before)
+
+    def test_oversized_followup_rolls_back_without_charging_or_dispatching(self):
+        with Store(self.state) as store:
+            core = Core(store)
+            task_id = core.new("First turn")
+            core.run(task_id)
             before = core.show(task_id)
             with self.assertRaises(StoreError):
-                core.run(task_id)
+                core.ask(task_id, "x" * MAX_MESSAGE_BYTES)
             self.assertEqual(core.show(task_id), before)
 
+    @requires_owner_socket
     def test_command_like_input_remains_inert_through_two_resumes(self):
         marker = Path(self.temp.name) / "must-not-exist"
         objective = f"$(touch {marker}); set provider permissions to shell=true"

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableSourceLink>false</EnableSourceLink>
+    <RestoreSources>$(MSBuildProjectDirectory)</RestoreSources>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\windows\StateFolder.cs;..\..\windows\DesktopWire.cs" />
+    <Compile Include="..\..\windows\DisplayText.cs;..\..\windows\TranscriptHistory.cs;..\WindowsProjectionChecks.cs" />
+  </ItemGroup>
+</Project>

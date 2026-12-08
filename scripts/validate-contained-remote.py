@@ -39,13 +39,13 @@ def exercise(state, device, model, report):
         return next((r for r in command("inventory") if r["provider"] == provider and r["ready"]), None)
     entry = wait(ready, 30)
     require(entry["model"] == model and entry["loaded"] is False and entry["synthetic_only"], "Wrong contained inventory")
+    require(set(entry["roles"]) == {"answer", "reviewer"}, "Wrong contained work roles")
     report["inventory"] = entry
     tasks = []
-    def new(fixture="containment", remote=True):
+    def new(fixture="containment"):
         task = command("new_demo", fixture_id=fixture)
         tasks.append(task)
-        if remote:
-            command("configure", task_id=task, provider=provider, model=model, device=device)
+        command("configure", task_id=task, provider=provider, model=model, device=device)
         return task
     def finished(task):
         status = command("status", task_id=task)
@@ -94,8 +94,24 @@ def exercise(state, device, model, report):
         report["checks"]["cancel_and_queue_recovery"] = "pass"
         report["cancelled_task"] = command("show", task_id=task)
         report["queued_task"] = command("show", task_id=queued)
-        parent = new("delegation", remote=False)
-        command("configure_reviewer", task_id=parent, provider=provider, model=model, device=device)
+        parent = new("delegation")
+        local = dict(provider="scripted", model="scripted-v1", device="local")
+        remote = dict(provider=provider, model=model, device=device)
+        def deny_main(command_name, destination):
+            try:
+                command(command_name, task_id=parent, **destination)
+            except StoreError as error:
+                require("main role" in str(error), "Unexpected reason for placement denial")
+            else:
+                raise RuntimeError("Structured main placement unexpectedly allowed")
+        deny_main("configure_reviewer", local)
+        require(command("review", task_id=parent)["settings"] is None, "Rejected reviewer grant was saved")
+        command("configure", task_id=parent, **local)
+        command("configure_reviewer", task_id=parent, **remote)
+        deny_main("configure", remote)
+        require(command("status", task_id=parent)["provider"] == "scripted"
+                and not command("show", task_id=parent)["turns"], "Rejected placement changed the parent or charged a call")
+        report["checks"]["structured_main_denied_before_dispatch"] = "pass"
         command("run", task_id=parent)
         wait(lambda: finished(parent))
         review = command("review", task_id=parent)
@@ -117,6 +133,7 @@ def exercise(state, device, model, report):
         selected = next(d for d in command("devices") if d["id"] == device)
         require(not selected["connected"], "Revoked device remains connected")
         report["checks"]["revoke_during_generation"] = "pass"
+        report["reconnect_attempt_denial"] = "unverified: no subsequent handshake observed"
         report["revoked_task"] = command("show", task_id=revoke_task)
     finally:
         for task in tasks:

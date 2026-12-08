@@ -22,6 +22,22 @@ public struct ProviderInfo: Decodable, Identifiable, Sendable {
     public let contextTokens: Int?
     public let reason: String?
     public let cancellation: String
+    public let roles: [String]?
+    public func supports(_ role: String) -> Bool { roles?.contains(role) == true }
+    public var roleDescription: String {
+        guard let roles else { return "Roles unavailable – update Core" }
+        guard !roles.isEmpty else { return "Roles unknown" }
+        return roles.map { $0 == "main" ? "structured main" : $0 }.joined(separator: ", ")
+    }
+}
+
+public struct DemoFixture: Decodable, Identifiable, Sendable {
+    public struct Material: Decodable, Sendable {
+        public let excerpt, criteria, mainInstructions, reviewerInstructions: String
+    }
+    public let id, title: String
+    public let questions: [String]
+    public let material: Material?
 }
 
 public struct ChatEvent: Codable, Sendable, Equatable, Identifiable {
@@ -34,7 +50,9 @@ public struct ChatEvent: Codable, Sendable, Equatable, Identifiable {
         self.turnId = turnId; self.requestId = requestId; self.origin = origin
         self.kind = kind; self.content = content; self.time = time
     }
-    public var body: JSONValue { (try? JSONDecoder().decode(JSONValue.self, from: Data(content.utf8))) ?? .null }
+    fileprivate func body() throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: Data(content.utf8))
+    }
 }
 
 public struct EventPage: Decodable, Sendable {
@@ -53,43 +71,62 @@ public struct TranscriptLine: Identifiable, Sendable, Equatable {
 
 public struct EventLedger: Sendable {
     public private(set) var cursor: Int64 = 0
-    public private(set) var events: [ChatEvent] = []
+    public private(set) var committed: [TranscriptLine] = []
+    private struct Attempt: Sendable {
+        let id, attribution: String
+        var partial = ""
+        var bytes = 0
+    }
+    private var attempt: Attempt?
     public init() {}
     public mutating func append(_ page: EventPage, taskId: Int64, sessionId: Int64) throws {
         guard page.sessionId == sessionId else { throw CoreError("Received history for a different chat.") }
-        var additions: [ChatEvent] = []; var next = cursor
+        var additions: [TranscriptLine] = []; var next = cursor; var pending = attempt
         for event in page.events {
             guard event.taskId == taskId, event.sessionId == sessionId else { throw CoreError("Received a cross-chat event.") }
             if event.sequence <= next { continue }
             guard event.sequence == next + 1 else { throw CoreError("History has a gap; reconnect to recover it.") }
-            additions.append(event); next = event.sequence
-        }
-        guard page.cursor == next else { throw CoreError("Invalid history cursor.") }
-        events.append(contentsOf: additions); cursor = next
-    }
-    public func transcript(activeRequest: String?) -> [TranscriptLine] {
-        var result: [TranscriptLine] = []
-        var placement: [String: String] = [:]
-        var partial = ""
-        var completed: Set<String> = []
-        for event in events {
-            let body = event.body
-            if event.kind == "dispatched", let request = event.requestId {
-                placement[request] = "\(body["provider"].string ?? "Provider") · \(body["model"].string ?? "")"
-            } else if event.kind == "turn_started", let text = body["input"].string {
-                result.append(.init(id: "event-\(event.id)", role: "You", text: text, attribution: "", provisional: false))
-            } else if event.kind == "answered", let text = body["text"].string {
-                if let request = event.requestId { completed.insert(request) }
-                result.append(.init(id: "event-\(event.id)", role: "Charis", text: text,
-                                    attribution: placement[event.requestId ?? ""] ?? "", provisional: false))
-            } else if event.kind == "stream", let request = event.requestId, request == activeRequest {
-                partial += body["text"].string ?? ""
+            next = event.sequence
+            func field(_ key: String) throws -> String {
+                guard let text = try event.body()[key].string else { throw CoreError("Missing chat event field: \(key).") }
+                return text
+            }
+            switch event.kind {
+            case "dispatched":
+                guard let id = event.requestId else { throw CoreError("Dispatch has no request ID.") }
+                let body = try event.body()
+                let placement = "\(body["provider"].string ?? "Provider") · \(body["model"].string ?? "")"
+                pending = Attempt(id: id, attribution: displayText(placement))
+            case "stream":
+                guard let id = event.requestId else { throw CoreError("Stream has no request ID.") }
+                if pending == nil { pending = Attempt(id: id, attribution: "") }
+                let chunk = try field("text")
+                guard pending?.id == id, pending!.bytes + chunk.utf8.count <= 65_536 else {
+                    throw CoreError("Invalid provisional chat stream.")
+                }
+                pending!.bytes += chunk.utf8.count
+                pending!.partial += displayText(chunk, multiline: true)
+            case "turn_started", "answered", "paused":
+                let question = event.kind == "turn_started", paused = event.kind == "paused"
+                let text = try field(question ? "input" : paused ? "reason" : "text")
+                let attribution = event.kind == "answered" && pending?.id == event.requestId ? pending?.attribution ?? "" : ""
+                additions.append(.init(id: "event-\(event.id)", role: question ? "You" : paused ? "Paused" : "Charis",
+                                       text: displayText(text, multiline: true), attribution: attribution, provisional: false))
+                pending = nil
+            case "cancelled", "delegated", "review_reassigned": pending = nil
+            default: break
             }
         }
-        if !partial.isEmpty, let request = activeRequest, !completed.contains(request) {
-            result.append(.init(id: "stream-\(request)", role: "Charis", text: partial,
-                                attribution: placement[request] ?? "", provisional: true))
-        }
-        return result
+        guard page.cursor == next else { throw CoreError("Invalid history cursor.") }
+        committed.append(contentsOf: additions); cursor = next; attempt = pending
+    }
+    public func provisional(activeRequest: String?) -> TranscriptLine? {
+        guard let attempt, attempt.id == activeRequest, !attempt.partial.isEmpty else { return nil }
+        return .init(id: "stream-\(attempt.id)", role: "Charis", text: attempt.partial,
+                     attribution: attempt.attribution, provisional: true)
+    }
+    public func transcript(activeRequest: String?) -> [TranscriptLine] {
+        guard let partial = provisional(activeRequest: activeRequest) else { return committed }
+        return committed + [partial]
     }
 }

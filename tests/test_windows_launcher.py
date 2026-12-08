@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -6,7 +7,6 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-import zipapp
 
 
 script = Path(__file__).resolve().parents[1] / "scripts/windows-relay.py"
@@ -16,27 +16,26 @@ spec.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
-    def test_check_runs_packaged_help_and_reports_digest(self):
+    def test_check_hashes_bytes_without_executing_them(self):
         with tempfile.TemporaryDirectory() as directory:
-            folder = Path(directory) / "source"
-            folder.mkdir()
-            (folder / "__main__.py").write_text(
-                "import sys\nraise SystemExit(sys.argv[1:] != ['--help'])\n")
             agent = Path(directory) / "test agent.pyz"
-            zipapp.create_archive(folder, agent)
+            data = b"synthetic inert file, not a zipapp"
+            agent.write_bytes(data)
             args = [str(script), "--agent", str(agent), "check", "--model", "demo"]
             with patch.object(sys, "argv", args), patch.object(launcher, "inventory", return_value={}), \
-                    patch.object(launcher.shutil, "which", return_value=sys.executable), \
-                    patch.object(launcher.subprocess, "check_output", return_value="test"), \
+                    patch.object(launcher, "openssl", return_value=b"test") as openssl, \
+                    patch.object(launcher.subprocess, "Popen", side_effect=AssertionError("executed package")), \
                     patch.object(sys, "stdout", io.StringIO()) as output:
                 self.assertEqual(launcher.main(), 0)
-                self.assertEqual(len(json.loads(output.getvalue())["agent_sha256"]), 64)
+                openssl.assert_called_once_with("version")
+                self.assertEqual(json.loads(output.getvalue())["agent_sha256"], hashlib.sha256(data).hexdigest())
                 args.append("--provider-only")
                 agent.unlink()
                 output.seek(0)
                 output.truncate()
-                self.assertEqual(launcher.main(), 0)
-                self.assertIsNone(json.loads(output.getvalue())["agent_sha256"])
+                with patch.object(Path, "resolve", side_effect=AssertionError("resolved agent")):
+                    self.assertEqual(launcher.main(), 0)
+                    self.assertIsNone(json.loads(output.getvalue())["agent_sha256"])
 
     def test_inventory_is_exact_and_loopback_only(self):
         with patch.object(launcher.http.client, "HTTPConnection") as connect:
@@ -70,8 +69,7 @@ class LauncherTests(unittest.TestCase):
             with patch.object(sys, "argv", [str(script), "--agent", str(agent), *args]), \
                     patch.object(launcher.subprocess, "call", return_value=7) as run:
                 self.assertEqual(launcher.main(), 7)
-                self.assertEqual(run.call_args.args[0], [sys.executable, "-I", str(agent.resolve()), *args])
-                self.assertEqual(set(run.call_args.kwargs), {"env"})
+                run.assert_called_once_with([sys.executable, "-I", str(agent.resolve()), *args])
 
     def test_missing_package_fails_before_join(self):
         with tempfile.TemporaryDirectory() as directory:

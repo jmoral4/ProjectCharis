@@ -43,7 +43,9 @@ For the native macOS app, model selectors and local adapter setup, see
 
 `new` reads at most 64 KiB of UTF-8 from stdin, preserves the exact text (including
 trailing newlines), and prints the committed assignment ID. Each new assignment
-gets its own session. `show ID` prints JSON with the saved objective, session,
+gets its own session. Core rejects an objective before saving if its first
+encoded provider request would exceed 64 KiB, including JSON escaping and
+protocol fields. `show ID` prints JSON with the saved objective, session,
 state, revision, checkpoint ID, events, audit, turns and request metadata.
 `status` lists compact summaries for every assignment; `status ID` selects one.
 `events ID --after SEQUENCE --limit 20` reads a bounded page of committed history.
@@ -81,6 +83,9 @@ current turn is running. Queued turns execute in order once the chat is waiting.
 After exhausting its calls or deadline, `resume ID --new-turn` authorizes a fresh
 turn from the saved checkpoint. It cannot renew a turn that still has budget.
 `cancel` is terminal, applies only to the selected assignment, and is idempotent.
+To recover a paused chat on another provider, use `withdraw-queue QUEUE_ID`
+for each pending follow-up first. This withdraws only an undispatched question;
+it does not cancel the chat, spend a call, or move the question to the new provider.
 `run`, `ask` and `resume` normally wait for their queued command and attempt to finish;
 the result includes `observed_request` so it remains identifiable if another
 client has already started a follow-up. `--detach` returns after queue admission,
@@ -123,9 +128,10 @@ demo chats until containment and disclosure permissions are implemented.
 The provider receives only the objective, current turn input and last committed
 answer excerpt for that assignment, plus protocol/request IDs. The full transcript
 stays in the store. Checkpoint excerpts are at most 8 KiB and explicitly marked
-when truncated. Complete request and reply envelopes are at most 64 KiB, so an
-objective that fits storage may still be too large to run with its input and
-checkpoint. Oversized requests roll back without charging a call. Replies must
+when truncated. The first request sends the objective once, with an empty
+`input` when there is no additional question. The complete request and reply
+envelopes are at most 64 KiB. Follow-ups, checkpoints and optional reviewer
+material must still fit together; oversized requests roll back without charging a call. Replies must
 satisfy the versioned answer contract; unknown operations/fields, duplicate keys,
 invalid UTF-8, invalid versions and references outside supplied evidence
 are rejected. One-level reviewer delegation is now supported through a host-owned
@@ -170,7 +176,8 @@ These local IPC limits are separate from the provider's 64 KiB envelope.
 
 Schema 3 adds queues, placements, stream counters and session modes. Schema 4 adds
 devices/invitations and removes local-only placement constraints. Schema 5 adds
-reviewer settings, parent/child links, delegation records and blocked/completed states. Earlier stores
+reviewer settings, parent/child links, delegation records and blocked/completed states.
+Schema 6 enforces matching parent task/turn pairs. Earlier stores
 migrate transactionally, preserving IDs, objectives, checkpoints, events and audits. Each assignment starts at
 `ready`, revision 1. Creation is one SQLite transaction. On opening Core, abandoned
 `running` tasks become `paused` once, their pending requests are invalidated, and
@@ -193,13 +200,16 @@ store before retrying: owner commands do not yet have retry-deduplication tokens
 The database contains plaintext. No model or existing inference server is used by
 the ordinary tests; real endpoint configuration is explicitly owner-supplied.
 
-CI runs the same offline unittest command on macOS and Linux with Python 3.14.
-Setup actions acquire the interpreter; the test suite installs no packages and
-makes no external network calls. Service tests launch temporary Core processes using
-private Unix sockets; adapter tests use disposable loopback listeners. All are
-cleaned up. Sandboxed environments must allow local IPC and loopback bind for the
-suite; no LAN listener is required. CI also builds the macOS Desktop and runs its
-native client/Core exercise.
+CI discovers the offline Python 3.14 suite on Linux, macOS and Windows. The
+Core CLI/owner-socket tests run on Linux and macOS; Windows runs the shared Core,
+Mesh and provider tests plus its private child-pipe, storage and launcher tests.
+The macOS lane enables native guardian tests using a compiled synthetic probe.
+CI builds the Windows WPF client, runs its headless contract checks, and builds,
+exercises and packages the macOS client. The Windows job is not a GUI smoke
+test; the guardian lane is not the
+live model, credential, LAN or private-containment acceptance exercise.
+The suite installs no Python packages. Allow disposable local IPC and loopback
+listeners; it needs neither an existing model nor a LAN listener.
 
 ## Commit messages
 
@@ -228,6 +238,9 @@ including commits where a credential was added and later removed. A finding on
 another branch can also block a push. Both checks run locally and redact matches.
 GitHub Actions scans the history of each push and pull request after upload.
 GitHub push protection can block recognized tokens before publication.
+Local hooks and CI use `.gitleaks.toml`: it extends the stock rules with Charis
+invitation tokens and nonempty `api_key` entries in `providers.json`. A clean
+scan is not a guarantee that a file is safe to share.
 
 Keep credentials in a secret manager or an ignored local file. Use placeholders
 in shared examples. Review `git diff --cached` and inspect images, attachments,

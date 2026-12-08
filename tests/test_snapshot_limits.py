@@ -1,3 +1,4 @@
+from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -8,7 +9,7 @@ from charis.store import Store, StoreError
 
 class SnapshotLimitTests(unittest.TestCase):
     def test_row_byte_and_query_budgets_leave_pagination_and_commands_available(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             core = Core(store)
             task_id = core.new("Bounded snapshot")
             with store._transaction():
@@ -26,7 +27,7 @@ class SnapshotLimitTests(unittest.TestCase):
             self.assertEqual(core.cancel(task_id)["state"], "cancelled")
 
     def test_snapshot_stops_materializing_at_row_budget(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             core = Core(store)
             task_id = core.new("Many events")
             with store._transaction():

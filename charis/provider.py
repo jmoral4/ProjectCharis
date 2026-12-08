@@ -3,6 +3,8 @@
 import json
 import threading
 
+from .wire import ProtocolError, decode
+
 
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_EXCERPT_BYTES = 8 * 1024
@@ -12,7 +14,7 @@ SCRIPTED_ANSWER = "Scripted provider completed this turn. No model inference was
 
 
 class ProviderError(Exception):
-    """A scripted failure. Diagnostics must never enter audit records."""
+    """A provider failure. Diagnostics must never enter audit records."""
 
 
 class CapabilityUnavailable(ProviderError):
@@ -23,7 +25,7 @@ class OutputLimitExceeded(ProviderError):
     """A bounded model completion stopped at its output limit, not a final answer."""
 
 
-class InvalidReply(Exception):
+class InvalidReply(ProviderError):
     """Untrusted reply failed the worker contract."""
 
 
@@ -34,26 +36,12 @@ def encode_request(value):
     return encoded
 
 
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise InvalidReply()
-        result[key] = value
-    return result
-
-
-def _invalid_number(value):
-    raise InvalidReply()
-
-
 def validate_answer(raw, request_id, allowed_refs, *, allow_delegate=False, review_status=None):
     """Validate bytes before accepting any provider-controlled state."""
     if not isinstance(raw, bytes) or len(raw) > MAX_MESSAGE_BYTES:
         raise InvalidReply()
     try:
-        reply = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
-                           parse_constant=_invalid_number)
+        reply = decode(raw)
         if not isinstance(reply, dict):
             raise InvalidReply()
         delegated = allow_delegate and reply.get("op") == "delegate"
@@ -77,7 +65,7 @@ def validate_answer(raw, request_id, allowed_refs, *, allow_delegate=False, revi
                 or len(set(refs)) != len(refs) or not set(refs).issubset(allowed_refs)):
             raise InvalidReply()
         return reply
-    except (ValueError, TypeError, UnicodeError, RecursionError):
+    except ProtocolError:
         raise InvalidReply() from None
 
 

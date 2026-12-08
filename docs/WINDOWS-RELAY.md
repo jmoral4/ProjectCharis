@@ -2,10 +2,30 @@
 
 Keep Core on the Mac. Run the Windows commands from the repository root in
 PowerShell with Python 3.11 or newer, SQLite 3.37 or newer and OpenSSL.
-The launcher can find Git for Windows OpenSSL without changing the system PATH.
+The launcher and packaged Relay use the same Windows certificate-tool selection.
 The default HTTP path starts no model server and requires resident weights.
-The [opt-in CPU adapter](WINDOWS-CONTAINMENT.md#protocol-3-cpu-adapter)
+The [opt-in CPU adapter](WINDOWS-CONTAINMENT.md#managed-cpu-adapter)
 starts one confined worker per synthetic request. Neither changes firewall rules.
+
+## Select OpenSSL
+
+With one standard installation under machine Program Files (including x86),
+Charis can use `Git\usr\bin\openssl.exe`, `OpenSSL-Win64\bin\openssl.exe` or
+`OpenSSL-Win32\bin\openssl.exe`. If multiple installations match, or yours is
+elsewhere, select one explicitly **before** starting Desktop or the Relay:
+
+```powershell
+# Example for Git for Windows. Substitute the absolute path you have verified.
+$env:CHARIS_OPENSSL = 'C:\Program Files\Git\usr\bin\openssl.exe'
+& $env:CHARIS_OPENSSL version
+```
+
+Use the actual executable on a local fixed drive, in an install tree only
+trusted accounts can modify. Linked folders, executable aliases, relative
+paths and network paths are not supported. An invalid explicit setting fails
+closed; neither the current directory nor PATH is searched. For launches
+outside this shell, save the verified value as a user environment variable and
+restart from a fresh sign-in session.
 
 ## Check the local machine
 
@@ -25,7 +45,9 @@ agent hash. This check applies only to the HTTP path.
 
 ## Build and pair
 
-Upgrade both Core and Relay to protocol 3. Older protocol versions are rejected.
+Upgrade both Core and Relay to Relay protocol 4. Earlier versions, including 3,
+are rejected before dispatch. Existing pairing files do not need to be recreated
+solely for the protocol update.
 Build and check the actual package.
 
 ```powershell
@@ -33,8 +55,9 @@ python scripts/build-relay.py
 python scripts/windows-relay.py check --port 11435 --model hermes3:8b
 ```
 
-Record the printed SHA-256 with the source revision. The check runs the
-package's help command. It does not establish trust or prove connectivity.
+Record the printed SHA-256 with the source revision. The check reads package
+bytes without importing or executing them. A digest alone does not establish
+trust or prove connectivity.
 For a separately transferred trusted package, pass `--agent PATH` before
 each action and compare its hash with the Mac's before executing it.
 
@@ -62,7 +85,6 @@ before each action.
 ```powershell
 python -B -m unittest tests.test_windows_launcher tests.test_windows_relay_state tests.test_provider tests.test_provider_cancellation tests.test_relay_packaging -v
 # The packaging test rebuilds the archive. Record its hash after that step.
-$env:Path = "C:\Program Files\Git\usr\bin;$env:Path"
 # First run with the model absent from the loaded inventory.
 python scripts/smoke-windows-relay.py --port 11435 --model hermes3:8b
 # Load the model separately on the dedicated engine, then run the bundled fixture.

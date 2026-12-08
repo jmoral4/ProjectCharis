@@ -10,18 +10,22 @@ import sys
 import tempfile
 import unittest
 
-from tests.service_helpers import restarted_cli
+from tests.service_helpers import requires_owner_socket, restarted_cli
+from charis.store import SCHEMA_VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class RestartTests(unittest.TestCase):
+class RestartFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.state = Path(self.temp.name) / "state"
 
+
+@requires_owner_socket
+class RestartTests(RestartFixture):
     def cli(self, *args, objective=None):
         return restarted_cli(self.state, *args, text=objective)
 
@@ -49,35 +53,8 @@ class RestartTests(unittest.TestCase):
         with closing(sqlite3.connect(self.state / "charis.sqlite3")) as db:
             for table in ("tasks", "events", "audit"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 1)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
             self.assertNotIn(objective, str(db.execute("SELECT * FROM audit").fetchall()))
-
-    def test_failure_before_commit_rolls_back_all_three_records(self):
-        from charis.store import Store
-
-        def fail():
-            raise RuntimeError("injected before commit")
-
-        with Store(self.state) as store:
-            with self.assertRaisesRegex(RuntimeError, "injected"):
-                store.new("Synthetic objective", _before_commit=fail)
-        with Store(self.state) as store:
-            for table in ("tasks", "events", "audit"):
-                self.assertEqual(store.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
-            self.assertEqual(store.new("Retry"), 1)
-
-    def test_process_death_before_commit_recovers_without_partial_rows(self):
-        code = """import os, sys
-from charis.store import Store
-with Store(sys.argv[1]) as store:
-    store.new('Uncommitted synthetic text', _before_commit=lambda: os._exit(23))
-"""
-        result = subprocess.run([sys.executable, "-c", code, str(self.state)], cwd=ROOT, timeout=10)
-        self.assertEqual(result.returncode, 23)
-        from charis.store import Store
-        with Store(self.state) as store:
-            for table in ("tasks", "events", "audit"):
-                self.assertEqual(store.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
 
     def test_newer_schema_is_rejected_without_database_changes(self):
         self.create()
@@ -202,8 +179,11 @@ with Store(sys.argv[1]) as store:
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("Traceback", result.stderr)
 
-    def test_exact_input_limit_and_terminal_controls(self):
-        objective = "\x1b[31m" + "x" * (64 * 1024 - 5)
+    def test_wire_limit_and_terminal_controls(self):
+        rejected = self.cli("new", objective="x" * (64 * 1024))
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("first request", rejected.stderr)
+        objective = "\x1b[31m" + "x" * 40000
         self.create(objective)
         result = self.cli("show", "1")
         self.assertNotIn("\x1b", result.stdout)
@@ -218,7 +198,7 @@ with Store(sys.argv[1]) as store:
         self.assertIn(b"UTF-8", result.stderr)
         self.assertFalse(self.state.exists())
         self.assertNotEqual(self.cli("new", objective="é" * (32 * 1024 + 1)).returncode, 0)
-        self.create("é" * (32 * 1024))
+        self.create("é" * 30000)
 
     def test_command_like_objective_remains_inert_across_reads(self):
         marker = Path(self.temp.name) / "must-not-exist"
@@ -236,6 +216,35 @@ with Store(sys.argv[1]) as store:
         self.assertEqual(task["objective"], "Second")
         self.assertEqual(len(task["events"]), 1)
         self.assertEqual(task["audit"][0]["task_id"], 2)
+
+
+class StoreRestartTests(RestartFixture):
+    def test_failure_before_commit_rolls_back_all_three_records(self):
+        from charis.store import Store
+
+        def fail():
+            raise RuntimeError("injected before commit")
+
+        with Store(self.state) as store:
+            with self.assertRaisesRegex(RuntimeError, "injected"):
+                store.new("Synthetic objective", _before_commit=fail)
+        with Store(self.state) as store:
+            for table in ("tasks", "events", "audit"):
+                self.assertEqual(store.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+            self.assertEqual(store.new("Retry"), 1)
+
+    def test_process_death_before_commit_recovers_without_partial_rows(self):
+        code = """import os, sys
+from charis.store import Store
+with Store(sys.argv[1]) as store:
+    store.new('Uncommitted synthetic text', _before_commit=lambda: os._exit(23))
+"""
+        result = subprocess.run([sys.executable, "-c", code, str(self.state)], cwd=ROOT, timeout=10)
+        self.assertEqual(result.returncode, 23)
+        from charis.store import Store
+        with Store(self.state) as store:
+            for table in ("tasks", "events", "audit"):
+                self.assertEqual(store.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
 
 
 if __name__ == "__main__":

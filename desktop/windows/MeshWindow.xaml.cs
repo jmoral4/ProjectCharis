@@ -79,8 +79,8 @@ public partial class MeshWindow : Window
                 string state = d["state"]!.ToString();
                 string connection = (bool)d["connected"]! ? "connected" : "disconnected";
                 string model = d["model"]?.ToString() ?? "No model reported";
-                return new Device(d["id"]!.ToString(), d["label"]!.ToString(), state,
-                    d["fingerprint"]!.ToString(), $"{state}  ·  {connection}  ·  {model}");
+                return new Device(d["id"]!.ToString(), DisplayText.Visible(d["label"]!.ToString()), state,
+                    d["fingerprint"]!.ToString(), DisplayText.Visible($"{state}  ·  {connection}  ·  {model}"));
             }).ToList();
             Devices.ItemsSource = rows;
             Devices.SelectedItem = rows.Find(d => d.Id == previous) ?? rows.FirstOrDefault(d => d.State == "pending")
@@ -158,7 +158,7 @@ public partial class MeshWindow : Window
         Expected.Clear();
         Details.Visibility = Selected == null ? Visibility.Collapsed : Visibility.Visible;
         if (Selected is not Device device) return;
-        DeviceId.Text = $"ID  {device.Id}";
+        DeviceId.Text = DisplayText.Visible($"ID  {device.Id}");
         Revoke.IsEnabled = device.State != "revoked";
         Pending.Visibility = device.State == "pending" ? Visibility.Visible : Visibility.Collapsed;
         ClientPin.Visibility = device.State == "pending" ? Visibility.Collapsed : Visibility.Visible;
@@ -184,7 +184,7 @@ public partial class MeshWindow : Window
     private async void RevokeClick(object sender, RoutedEventArgs e)
     {
         if (Selected is not Device device || device.State == "revoked") return;
-        if (Confirm($"Permanently revoke device {device.Id}? This interrupts its work. Reconnecting requires a fresh pairing."))
+        if (Confirm($"Permanently revoke device {DisplayText.Visible(device.Id)}? This interrupts its work. Reconnecting requires a fresh pairing."))
             await Run(() => core.Call("revoke_device", new { device = device.Id }));
     }
 }

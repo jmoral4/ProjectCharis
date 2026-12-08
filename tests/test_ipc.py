@@ -1,15 +1,39 @@
 import os
 from pathlib import Path
 import socket
+import struct
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from charis.client import call
 from charis.ipc import PROTOCOL_VERSION, MAX_JSON_DEPTH, ProtocolError, check_socket, decode, encode, peer_uid, require_owner
-from charis.service import validate_command
+from charis.service import serve, validate_command
+from tests.service_helpers import requires_owner_socket
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_windows_owner_cli_refuses_before_creating_state(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "unused"
+            with patch("charis.ipc.os.name", "nt"):
+                with self.assertRaisesRegex(ProtocolError, "Windows Desktop"):
+                    serve(path)
+                with self.assertRaisesRegex(ProtocolError, "Windows Desktop"):
+                    call(path, "ping", {})
+            self.assertFalse(path.exists())
+
+    def test_owner_requires_socket_and_preserves_unsigned_linux_uid(self):
+        with patch("charis.ipc.peer_uid") as inspect_uid, self.assertRaises(ProtocolError):
+            require_owner(None)
+        inspect_uid.assert_not_called()
+        peer = Mock()
+        high_uid = 2**31 + 1
+        peer.getsockopt.return_value = struct.pack("iII", 20, high_uid, 10)
+        with patch.object(socket, "SO_PEERCRED", 17, create=True):
+            self.assertEqual(peer_uid(peer), high_uid)
+
+    @requires_owner_socket
     def test_kernel_peer_identity_and_denial(self):
         first, second = socket.socketpair(socket.AF_UNIX)
         with first, second:
@@ -47,10 +71,14 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(encode(value, len(raw)), raw)
         with self.assertRaises(ProtocolError):
             encode(value, len(raw) - 1)
-        for raw in (b'{"v":2,"v":1}', b"\xff", b"NaN", b"[" * 2000 + b"]" * 2000):
+        self.assertEqual(decode(b"1e2"), 100.0)
+        self.assertEqual(decode(br'"\ud83d\ude03"'), "\U0001f603")
+        for raw in (b'{"v":2,"v":1}', b"\xff", b"NaN", b"-1e500", br'{"label":"\ud800"}',
+                    b"[" * 2000 + b"]" * 2000):
             with self.subTest(raw=raw[:20]), self.assertRaises(ProtocolError):
                 decode(raw)
 
+    @requires_owner_socket
     def test_socket_check_rejects_links_and_insecure_modes(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "core.sock"

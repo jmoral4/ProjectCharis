@@ -1,5 +1,6 @@
 """Core-owned authenticated Relay registry and routing; never an owner-command port."""
 import asyncio
+from collections import Counter, deque
 import hashlib
 import hmac
 import math
@@ -12,29 +13,59 @@ from .errors import StoreError
 from .keyvault import KeyVault
 from .provider import ProviderError, OutputLimitExceeded
 from .relay_files import read_json
-from .relay_protocol import MAX_FRAME, STALE_SECONDS, message, read, send
-from .wire import ProtocolError
+from .relay_protocol import (HEARTBEAT_SECONDS, MAX_HELLO_FRAME, MAX_JOIN_FRAME, STALE_SECONDS,
+                             Sender, bind_address, envelope_role, message, peer_certificate, read, send)
+from .wire import ProtocolError, decode
+
+
+class PairingSlots:
+    """Bounds only post-TLS, certificate-less bootstrap; never borrows a device slot."""
+    def __init__(self):
+        self.active = Counter()
+        self.recent = deque()
+
+    def acquire(self, source, now):
+        while self.recent and now - self.recent[0][0] >= HEARTBEAT_SECONDS:
+            self.recent.popleft()
+        if (self.active.total() >= 8 or self.active[source] >= 2 or len(self.recent) >= 32
+                or sum(host == source for _, host in self.recent) >= 8):
+            return False
+        self.active[source] += 1
+        self.recent.append((now, source))
+        return True
+
+    def release(self, source):
+        self.active[source] -= 1
+        if not self.active[source]:
+            del self.active[source]
 
 
 class Peer:
     def __init__(self, device, reader, writer):
         self.device, self.reader, self.writer = device, reader, writer
+        self.send = Sender(writer)
         self.revision = 0
         self.pending = None
         self.future = None
         self.acked = False
-        self.last_inventory = 0.0
+        self.last_inventory = None
 
 
 class Mesh:
     def __init__(self, service, vault=None):
         self.service, self.core = service, service.core
         self.db = self.core.db
-        self.vault = vault or KeyVault()
+        self.vault = KeyVault() if vault is None else vault
         path = self.core.store.path / "mesh.json"
-        self.identity = read_json(path) if path.exists() else None
+        try:
+            self.identity = read_json(path)
+        except FileNotFoundError:
+            self.identity = None
         self.server = None
         self.clients = set()
+        self.pairing = PairingSlots()
+        self.device_slots = set()
+        self.reports = {}
         self.peers = {}
         self.cancel_reconnect_until = {}
         self.signers = asyncio.Semaphore(2)
@@ -43,19 +74,20 @@ class Mesh:
                 "device_revoked" if row["state"] == "revoked" else "relay_offline")
 
     @staticmethod
-    def entry(row, loaded, context_tokens, reason, ready=False):
+    def entry(row, loaded, context_tokens, reason, ready=False, roles=()):
         return {"provider": "relay:" + row["id"], "label": "Relay", "device": row["id"],
                 "device_label": row["label"], "model": row["model"], "ready": ready,
                 "loaded": loaded, "capacity": 1, "context_tokens": context_tokens,
                 "streaming": True, "cancellation": "connection_only", "tools": False,
-                "synthetic_only": True, "reason": reason}
+                "roles": list(roles), "synthetic_only": True, "reason": reason}
 
     async def start(self, host, port):
+        host = bind_address(host)
         if self.identity is None:
             raise StoreError("Initialize the Mesh identity before enabling the Relay listener")
         tls = await asyncio.to_thread(context, self.identity, self.vault, server=True)
         self.server = await asyncio.start_server(self.handle, host, port, ssl=tls,
-            ssl_handshake_timeout=3, ssl_shutdown_timeout=1, limit=MAX_FRAME + 4, backlog=32)
+            ssl_handshake_timeout=3, ssl_shutdown_timeout=1, limit=MAX_JOIN_FRAME + 4, backlog=32)
 
     async def close(self):
         # Some asyncio versions wait for accepted clients in wait_closed().
@@ -113,9 +145,11 @@ class Mesh:
                 self.core.store.event(row["task_id"], "queue_failed", {"queue_id": row["id"], "reason": "device_revoked"}, outcome="denied", reason="device_revoked")
                 self.core.review_failed(row["task_id"])
         peer = self.peers.get(device)
+        for kind in ("inventory", "ping"):
+            self.reports.pop((device, kind), None)
         entry = self.service.registry.entries.get("relay:" + device)
         if entry:
-            entry.update(ready=False, loaded=None, reason="device_revoked")
+            entry.update(ready=False, loaded=None, roles=[], reason="device_revoked")
         if peer:
             self.disconnect(peer, "device_revoked")
             peer.writer.transport.abort()
@@ -126,6 +160,16 @@ class Mesh:
         if row is None:
             raise ProtocolError("Device is not approved")
         return row
+
+    def admit_report(self, device, kind, now):
+        # A quick reconnect can send a fresh inventory and ping, but cannot
+        # reset the device's rate limit by reconnecting again.
+        recent = self.reports.setdefault((device, kind), deque())
+        while recent and now - recent[0] >= HEARTBEAT_SECONDS:
+            recent.popleft()
+        if len(recent) >= 2:
+            raise ProtocolError("Relay heartbeat rate exceeded")
+        recent.append(now)
 
     async def join(self, value):
         digest = hashlib.sha256(value["token"].encode()).hexdigest()
@@ -154,7 +198,7 @@ class Mesh:
         self.peers.pop(peer.device)
         entry = self.service.registry.entries.get("relay:" + peer.device)
         if entry:
-            entry.update(ready=False, loaded=None, reason=reason)
+            entry.update(ready=False, loaded=None, roles=[], reason=reason)
         if peer.pending:
             self.core.fail_request(peer.pending, reason, "failed")
         if peer.future and not peer.future.done():
@@ -162,30 +206,43 @@ class Mesh:
 
     async def handle(self, reader, writer):
         task = asyncio.current_task()
-        if len(self.clients) >= 32:
-            writer.transport.abort(); return
         self.clients.add(task)
         peer = None
+        source = device = None
         try:
-            first = await read(reader, 3)
-            if first["kind"] == "join":
+            certificate = peer_certificate(writer)
+            if not certificate:
+                address = writer.get_extra_info("peername")
+                if not address or not self.pairing.acquire(address[0], time.monotonic()):
+                    writer.transport.abort()
+                    return
+                source = address[0]
+                first = await read(reader, 3, limit=MAX_JOIN_FRAME)
+                if first["kind"] != "join":
+                    raise ProtocolError("A client certificate is required for Relay hello")
                 await send(writer, await self.join(first))
                 return
-            if first["kind"] != "hello":
-                raise ProtocolError("Expected Relay hello")
-            row = self.allowed(first["device"])
-            certificate = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
-            if not certificate or not hmac.compare_digest(hashlib.sha256(certificate).hexdigest(), row["fingerprint"]):
+            pin = hashlib.sha256(certificate).hexdigest()
+            row = self.db.execute("SELECT id FROM devices WHERE fingerprint=? AND state='approved'", (pin,)).fetchone()
+            if row is None or row["id"] in self.device_slots or len(self.device_slots) >= 32:
+                raise ProtocolError("Device is not admitted")
+            device = row["id"]
+            self.device_slots.add(device)
+            first = await read(reader, 3, limit=MAX_HELLO_FRAME)
+            if first["kind"] != "hello" or first["device"] != device:
                 raise ProtocolError("TLS client identity mismatch")
-            if row["id"] in self.peers:
-                raise ProtocolError("Device is already connected")
-            peer = Peer(row["id"], reader, writer)
+            self.allowed(device)  # Approval may have changed while awaiting hello.
+            peer = Peer(device, reader, writer)
             self.peers[peer.device] = peer
-            await send(writer, message("welcome", device=peer.device))
+            await peer.send(message("welcome", device=peer.device))
             while True:
                 value = await read(reader)
-                row = self.allowed(peer.device)  # Revocation applies to every message.
                 kind = value["kind"]
+                if self.peers.get(device) is not peer:
+                    raise ProtocolError("Relay session is closed")
+                if kind in ("inventory", "ping"):
+                    self.admit_report(device, kind, time.monotonic())
+                row = self.allowed(peer.device)  # Revocation applies to every message.
                 if kind == "inventory":
                     if value["revision"] <= peer.revision:
                         raise ProtocolError("Stale inventory revision")
@@ -195,10 +252,11 @@ class Mesh:
                     self.cancel_reconnect_until.pop(peer.device, None)
                     self.service.registry.relay_seen[provider] = peer.last_inventory
                     self.service.registry.entries[provider] = self.entry({**dict(row), "model": value["model"]},
-                        value["loaded"], value["context_tokens"], None if value["ready"] else "model_unavailable", value["ready"])
+                        value["loaded"], value["context_tokens"], None if value["ready"] else "model_unavailable",
+                        value["ready"], value["roles"])
                     self.service.pump()
                 elif kind == "ping":
-                    await send(writer, message("pong"))
+                    await peer.send(message("pong"))
                 elif kind in ("ack", "chunk", "result", "error"):
                     if value["request_id"] != peer.pending or peer.future is None or peer.future.done():
                         raise ProtocolError("Unexpected or duplicate attempt")
@@ -222,27 +280,40 @@ class Mesh:
         except sqlite3.Error:
             self.service.failed = True; self.service.stop.set()
         finally:
-            if peer: self.disconnect(peer)
-            writer.close()
-            try: await asyncio.wait_for(writer.wait_closed(), 1)
-            except (OSError, TimeoutError): writer.transport.abort()
-            self.clients.discard(task)
+            try:
+                if peer: self.disconnect(peer)
+            finally:
+                writer.close()
+                try: await asyncio.wait_for(writer.wait_closed(), 1)
+                except (OSError, TimeoutError): writer.transport.abort()
+                finally:
+                    if source is not None: self.pairing.release(source)
+                    if device is not None: self.device_slots.discard(device)
+                    self.clients.discard(task)
 
     async def complete(self, request, payload):
         peer = self.peers.get(request["device"])
         self.allowed(request["device"])
-        if peer is None or time.monotonic() - peer.last_inventory > STALE_SECONDS or peer.pending:
+        if (peer is None or peer.last_inventory is None
+                or time.monotonic() - peer.last_inventory > STALE_SECONDS or peer.pending):
             raise ProviderError("Relay unavailable")
+        entry = self.service.registry.entries.get("relay:" + request["device"])
+        if (not entry or not entry["ready"] or entry["model"] != request["model"]
+                or envelope_role(decode(payload)) not in entry["roles"]):
+            raise ProviderError("Relay placement changed before send")
         peer.pending, peer.acked = request["id"], False
         future = peer.future = asyncio.get_running_loop().create_future()
         try:
-            await send(peer.writer, message("dispatch", request_id=request["id"], model=request["model"],
+            await peer.send(message("dispatch", request_id=request["id"], model=request["model"],
                 payload=payload.decode(), timeout=max(1, min(90, math.ceil(request["deadline"] - time.time())))))
             return await future
         finally:
             # Close on cancellation/timeout. Reconnect cannot resurrect this attempt.
             if not future.done() or future.cancelled():
+                future.cancel()
                 peer.writer.transport.abort()
+            else:
+                future.exception()  # A disconnect can fail the future while dispatch is still draining.
             peer.pending, peer.future = None, None
 
     def cancel(self, device, request_id):

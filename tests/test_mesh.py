@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -9,20 +10,13 @@ import unittest
 
 from charis.certificates import context, initialize
 from charis.relay import Relay, connect, join
+from charis.relay_files import directory as private_directory
 from charis.relay_protocol import MAX_FRAME, message, read, send, validate
 from charis.wire import encode, frame
 from charis.service import CoreService
 from charis.store import Store, StoreError
 from tests.test_local_provider import FixtureServer
-
-
-class MemoryVault:
-    def __init__(self): self.keys = {}
-    def put(self, identity, secret):
-        if identity in self.keys: raise StoreError("Duplicate key")
-        self.keys[identity] = secret
-    def get(self, identity): return self.keys[identity]
-    def delete(self, identity): del self.keys[identity]
+from tests.service_helpers import MemoryVault
 
 
 async def until(probe, timeout=5):
@@ -34,10 +28,10 @@ async def until(probe, timeout=5):
 
 class MeshTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="charis-mesh-", dir="/tmp")
+        # macOS owner sockets need a short path; Windows has no /tmp.
+        self.temp = tempfile.TemporaryDirectory(prefix="charis-mesh-", dir=None if os.name == "nt" else "/tmp")
         self.root = Path(self.temp.name)
-        self.state = self.root / "core"
-        self.state.mkdir(mode=0o700)
+        self.state = private_directory(self.root / "core")
         self.vault = MemoryVault()
         await asyncio.to_thread(initialize, self.state, self.vault)
         self.store = Store(self.state).__enter__()
@@ -60,7 +54,7 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         self.temp.cleanup()
 
     async def paired(self, name="device", approve=True):
-        directory = self.root / name; directory.mkdir(mode=0o700)
+        directory = private_directory(self.root / name)
         invitation = self.service.mesh.invite()
         response = await join(directory, invitation, "127.0.0.1", name,
                               self.fixture.endpoint, "fixture-small", self.vault)
@@ -82,7 +76,7 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
     async def test_pair_requires_correct_pin_single_use_and_local_approval(self):
         invitation = self.service.mesh.invite()
         wrong = dict(invitation, fingerprint="0" * 64)
-        path = self.root / "wrong"; path.mkdir(mode=0o700)
+        path = private_directory(self.root / "wrong")
         with self.assertRaisesRegex(StoreError, "fingerprint"):
             await join(path, wrong, "127.0.0.1", "wrong", self.fixture.endpoint, "fixture-small", self.vault)
         digest = hashlib.sha256(invitation["token"].encode()).hexdigest()
@@ -96,7 +90,7 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         writer.close(); await writer.wait_closed()
         with self.assertRaises(StoreError): self.service.mesh.approve(response["device"], "0" * 64)
         self.service.mesh.approve(response["device"], response["fingerprint"])
-        other = self.root / "reused"; other.mkdir(mode=0o700)
+        other = private_directory(self.root / "reused")
         with self.assertRaises(asyncio.IncompleteReadError):
             await join(other, used, "127.0.0.1", "reused", self.fixture.endpoint, "fixture-small", self.vault)
         self.assertEqual(len(self.service.mesh.devices()), 1)
@@ -105,13 +99,13 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
     async def test_expired_and_concurrent_invitation_consumption(self):
         invitation = self.service.mesh.invite()
         self.store.connection.execute("UPDATE invitations SET expires_at=?", (time.time() - 1,))
-        path = self.root / "expired"; path.mkdir(mode=0o700)
+        path = private_directory(self.root / "expired")
         with self.assertRaises(asyncio.IncompleteReadError):
             await join(path, invitation, "127.0.0.1", "expired", self.fixture.endpoint, "fixture-small", self.vault)
         fresh = self.service.mesh.invite()
         calls = []
         for name in ("race-a", "race-b"):
-            path = self.root / name; path.mkdir(mode=0o700)
+            path = private_directory(self.root / name)
             calls.append(join(path, fresh, "127.0.0.1", name, self.fixture.endpoint, "fixture-small", self.vault))
         results = await asyncio.gather(*calls, return_exceptions=True)
         self.assertEqual(sum(isinstance(result, dict) for result in results), 1)
@@ -135,6 +129,7 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         directory, response, _ = await self.paired()
         config = json.loads((directory / "relay.json").read_text())
         for raw in (frame(encode({"v": 99, "kind": "hello", "device": response["device"]}, MAX_FRAME)),
+                    frame(encode({"v": 3, "kind": "hello", "device": response["device"]}, MAX_FRAME)),
                     frame(encode({"v": 1, "kind": "shutdown"}, MAX_FRAME)), struct.pack("!I", MAX_FRAME + 1)):
             reader, writer = await connect(config, context(config, self.vault))
             writer.write(raw); await writer.drain()
@@ -143,19 +138,29 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         reader, writer = await connect(config, context(config, self.vault))
         await send(writer, message("hello", device=response["device"]))
         await read(reader)
-        inventory = message("inventory", revision=1, model="fixture-small", loaded=True, ready=True, context_tokens=None)
-        await send(writer, inventory); await send(writer, inventory)
+        inventory = message("inventory", revision=1, model="fixture-small", loaded=True, ready=True,
+                            context_tokens=None, roles=["reviewer"])
+        await send(writer, inventory)
+        provider = "relay:" + response["device"]
+        await until(lambda: provider in self.service.registry.entries)
+        self.assertEqual(self.service.registry.entries[provider]["roles"], ["reviewer"])
+        with self.assertRaisesRegex(StoreError, "answer role"):
+            self.demo(response["device"])
+        await send(writer, inventory)
         with self.assertRaises(asyncio.IncompleteReadError): await read(reader)
         writer.close(); await writer.wait_closed()
         self.assertFalse(self.service.mesh.peers)
+        self.assertEqual(self.service.registry.entries["relay:" + response["device"]]["roles"], [])
         self.assertFalse(self.service.stopping)
 
     async def test_mtls_routes_only_synthetic_work_and_records_real_device(self):
         directory, response, _ = await self.paired()
         relay, _, provider = await self.start_relay(directory)
+        self.assertCountEqual(self.service.registry.entries[provider]["roles"], ["answer", "main", "reviewer"])
         regular = self.service.core.new("PRIVATE_OTHER_CHAT_MARKER")
-        with self.assertRaises(StoreError):
-            self.service.dispatch("configure", {"task_id": regular, "provider": provider, "model": "fixture-small", "device": response["device"]})
+        for command in ("configure", "configure_reviewer"):
+            with self.subTest(command=command), self.assertRaisesRegex(StoreError, "restricted to bundled"):
+                self.service.dispatch(command, {"task_id": regular, "provider": provider, "model": "fixture-small", "device": response["device"]})
         first, second = self.demo(response["device"]), self.demo(response["device"])
         self.fixture.mode = "reasoning_live_validation"
         self.service.dispatch("run", {"task_id": first})
@@ -263,6 +268,7 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         relay, _, provider = await self.start_relay(directory)
         task = self.demo(response["device"])
         self.service.registry.relay_seen[provider] = time.monotonic() - 21
+        self.assertEqual(next(row for row in self.service.registry.inventory() if row["provider"] == provider)["roles"], [])
         with self.assertRaises(StoreError): self.service.dispatch("run", {"task_id": task})
         self.assertEqual(self.service.core.show(task)["requests"], [])
         self.service.registry.relay_seen[provider] = time.monotonic()
@@ -286,6 +292,7 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         restarted = CoreService(self.store, vault=self.vault)
         entry = next(row for row in restarted.registry.inventory() if row["provider"] == provider)
         self.assertFalse(entry["ready"]); self.assertIsNone(entry["loaded"])
+        self.assertEqual(entry["roles"], [])
         self.assertEqual(restarted.core.status(task)["state"], "paused")
         self.fixture.mode = "answer"
         connection = asyncio.create_task(relay.session()); self.tasks.append(connection)
@@ -307,22 +314,27 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RelayProtocolTests(unittest.TestCase):
-    def test_v3_distinguishes_cold_readiness_and_rejects_older_inventory(self):
-        inventory = message("inventory", revision=1, model="cpu-fixture", loaded=False, ready=True, context_tokens=8192)
+    def test_v4_validates_roles_separately_from_cold_readiness(self):
+        inventory = message("inventory", revision=1, model="cpu-fixture", loaded=False, ready=True,
+                            context_tokens=8192, roles=["answer", "reviewer"])
         self.assertEqual(validate(inventory), inventory)
         from charis.mesh import Mesh
-        entry = Mesh.entry({"id": "a" * 32, "label": "CPU worker", "model": "cpu-fixture"}, False, 8192, None, True)
+        entry = Mesh.entry({"id": "a" * 32, "label": "CPU worker", "model": "cpu-fixture"},
+                           False, 8192, None, True, inventory["roles"])
+        self.assertEqual(entry["roles"], ["answer", "reviewer"])
         self.assertTrue(entry["ready"])
         self.assertFalse(entry["loaded"])
         self.assertTrue(entry["synthetic_only"])
-        for mutation in ({"v": 2}, {"ready": 1}, {"loaded": None}):
-            with self.assertRaises(StoreError):
+        for mutation in ({"v": 3}, {"v": 2}, {"ready": 1}, {"loaded": None},
+                         {"roles": []}, {"roles": "main"}, {"roles": [{"role": "answer"}]},
+                         {"roles": ["main", "main"]}, {"roles": ["other"]}, {"synthetic_only": False}):
+            with self.subTest(mutation=mutation), self.assertRaises(StoreError):
                 validate({**inventory, **mutation})
-        inventory.pop("ready")
+        inventory.pop("roles")
         with self.assertRaises(StoreError):
             validate(inventory)
 
     def test_rejects_owner_commands_addresses_boolean_counters_and_unknown_fields(self):
-        for value in ({"v": 1, "kind": "shutdown"}, message("inventory", revision=True, model="x", loaded=True, ready=True, context_tokens=None),
+        for value in ({"v": 1, "kind": "shutdown"}, message("inventory", revision=True, model="x", loaded=True, ready=True, context_tokens=None, roles=["answer"]),
                       message("dispatch", request_id="a"*32, model="x", payload="{}", timeout=90, endpoint="http://host/")):
             with self.assertRaises(StoreError): validate(value)
