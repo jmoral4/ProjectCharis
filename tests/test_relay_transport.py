@@ -182,7 +182,7 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
                 states.append((value["kind"], value.get("reason"), relay.request_id,
                                relay.db.execute("SELECT state FROM attempts").fetchone()[0]))
             relay.send = observe
-            await relay.execute({"request_id": RID, "payload": "{}", "timeout": 10})
+            await relay.execute({"kind": "dispatch", "request_id": RID, "payload": "{}", "timeout": 10})
             terminal = ("result", None) if isinstance(outcome, bytes) else ("error", "provider_failed")
             self.assertEqual(states, [("ack", None, RID, "in_flight"), (*terminal, None, "finished_or_uncertain")])
 
@@ -207,7 +207,7 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
             emissions.append((value["kind"], stopped.is_set()))
         relay.send = observe
         with patch("charis.relay.asyncio.wait", deadline):
-            await relay.execute({"request_id": RID, "payload": "{}", "timeout": 10})
+            await relay.execute({"kind": "dispatch", "request_id": RID, "payload": "{}", "timeout": 10})
         self.assertEqual(emissions, [("ack", False), ("error", True)])
 
     async def test_full_journal_stops_without_connecting(self):

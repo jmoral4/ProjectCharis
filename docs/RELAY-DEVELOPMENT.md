@@ -9,9 +9,12 @@ The desktop also passed [actual Mac-to-Windows LAN validation](WINDOWS-LAN-VALID
 including a fix for delayed Windows HTTP cancellation. The laptop and complete
 remote-hardware acceptance gate remain open.
 
+For managed Windows CPU work, also follow the [one-use disclosure procedure](REMOTE-DISCLOSURE.md).
+The HTTP demo path does not qualify a runtime for private use.
+
 ## Install and pair
 
-Upgrade Core and the packaged Relay together to **Relay protocol 4**. Peers must
+Upgrade Core and the packaged Relay together to **Relay protocol 5**. Peers must
 match exactly; there is no version downgrade or inferred support for older
 inventory. Existing pairing identities/configuration remain usable. Owner IPC
 remains version 2; update Desktop for role-aware selectors.
@@ -237,7 +240,7 @@ Windows credential backend uses the current user's
 ## Local verification
 
 Historical milestone 4 used Relay protocol 2 for reviewer envelopes. Its
-recorded results below are not a protocol 4 test. See
+recorded results below are not a protocol 5 test. See
 [reviewer delegation](REVIEWER-DELEGATION.md) for the current setup and scope.
 
 Verified on 7 December 2026: **103 offline tests**, **seven native checks**, the
@@ -284,8 +287,8 @@ Core or stop the inference engine. See the [local validation evidence](evidence/
 This is loopback validation on one Mac, not a Windows or multi-device pass.
 ## Cold-start readiness
 
-Protocol 4 retains the distinction introduced in protocol 3 between `ready`
-(able to accept a request) from `loaded` (weights currently resident). Existing
+Protocol 5 retains the distinction introduced in protocol 3 between `ready`
+(able to accept a request) and `loaded` (weights currently resident). Existing
 HTTP adapters report readiness only for an already loaded model. A managed
 per-request worker can report ready with loaded false. Neither field authorizes
 private material; neither do the advertised roles.

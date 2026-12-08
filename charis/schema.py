@@ -26,6 +26,8 @@ def validate_schema(connection, version):
         columns["tasks"] += " parent_task_id parent_turn_id"
         columns.update(delegations="id parent_task_id parent_turn_id child_task_id state provider model device excerpt criteria instructions result_event_id continuation_queue_id parent_answer_event_id revision",
                        review_settings="session_id provider model device excerpt criteria main_instructions reviewer_instructions")
+    if version >= 7:
+        columns["disclosures"] = "request_id fingerprint runtime role scope expires state"
     tables = {row[0] for row in connection.execute(
         "SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND strict=1")}
     for table, names in columns.items():
@@ -306,3 +308,14 @@ def migrate_to_v6(connection):
     if connection.execute("PRAGMA foreign_key_check").fetchone():
         raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
     connection.execute("PRAGMA user_version = 6")
+
+
+def migrate_to_v7(connection):
+    connection.execute("""CREATE TABLE disclosures (
+        request_id TEXT PRIMARY KEY REFERENCES requests(id),
+        fingerprint TEXT NOT NULL, runtime TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('answer','reviewer')),
+        scope TEXT NOT NULL, expires REAL NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('approved','consumed','invalidated'))
+    ) STRICT""")
+    connection.execute("PRAGMA user_version = 7")

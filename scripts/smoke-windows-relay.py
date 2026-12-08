@@ -1,29 +1,25 @@
 """Exercise the standalone Windows agent against a disposable loopback Mesh."""
 import argparse
 import asyncio
-from contextlib import AsyncExitStack, closing
+from contextlib import AsyncExitStack
 import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
 import sys
 import tempfile
-import time
-from types import SimpleNamespace
-import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from charis.certificates import initialize
-from charis.fixtures import SYNTHETIC_FIXTURES
+from charis.errors import StoreError
 from charis.keyvault import KeyVault
-from charis.mesh import Mesh
-from charis.provider import ProviderError, validate_answer
+from charis.service import CoreService
+from charis.store import Store
 from charis import windows_contained as cpu
 from charis.relay_files import directory, read_json, check
-from charis.schema import create_mesh_tables
 from tests.service_helpers import MemoryVault
+from scripts.synthetic_disclosure import check_material
 
 
 def require(condition, reason):
@@ -43,8 +39,8 @@ async def stop_server(server):
             await asyncio.wait_for(server.wait(), 5)
 
 
-async def smoke(root, db, args):
-    # Only the peer's scheduler, store and vault are simulated. The zipapp uses
+async def smoke(root, store, vault, args):
+    # Core runs in process with a disposable test vault. The zipapp uses
     # the current Windows account's Credential Manager in separate processes.
     state = root / "agent"
     agent = root / "charis-relay.pyz"
@@ -63,26 +59,26 @@ async def smoke(root, db, args):
                 proc.kill()
                 await asyncio.wait_for(proc.communicate(), 5)
 
-    db.row_factory = sqlite3.Row
-    create_mesh_tables(db)
-    db.execute("CREATE TABLE requests(device, status)")
-    db.execute("CREATE TABLE queue_items(device, state)")
-    ready = asyncio.Event()
-    chunks = []
-    def stream(request, sequence, text):
-        if sequence != len(chunks) + 1:
-            return False
-        chunks.append(text)
-        return True
+    service = CoreService(store, vault=vault)
+    mesh = service.mesh
+    def command_core(name, **kwargs):
+        return service.dispatch(name, kwargs)
 
-    store = SimpleNamespace(path=directory(root / "peer"), _transaction=lambda: db,
-                            check_capacity=lambda: None)
-    core = SimpleNamespace(db=db, store=store, stream=stream, fail_request=lambda *_: None)
-    registry = SimpleNamespace(entries={}, relay_seen={})
-    service = SimpleNamespace(core=core, registry=registry, pump=ready.set, stop=asyncio.Event())
-    vault = MemoryVault()
-    initialize(store.path, vault)
-    mesh = Mesh(service, vault)
+    async def until(probe, seconds=95):
+        async with asyncio.timeout(seconds):
+            while not (value := probe()):
+                require(not service.failed, "Core failed")
+                await asyncio.sleep(.05)
+            return value
+
+    async def stop_jobs():
+        service.stopping = True
+        jobs = list(service.jobs.values())
+        for task, cancel in jobs:
+            cancel.set()
+            task.cancel()
+        await asyncio.gather(*(task for task, _ in jobs), return_exceptions=True)
+
     async def disconnect():
         config = state / "relay.json"
         if config.exists():
@@ -98,6 +94,7 @@ async def smoke(root, db, args):
     async with AsyncExitStack() as cleanup:
         cleanup.push_async_callback(disconnect)
         cleanup.push_async_callback(mesh.close)
+        cleanup.push_async_callback(stop_jobs)
         await mesh.start("127.0.0.1", 0)
         invitation = mesh.invite()
         join = ["join", "--core", "127.0.0.1", "--label", "Windows smoke",
@@ -116,61 +113,105 @@ async def smoke(root, db, args):
         server = await asyncio.create_subprocess_exec(*command, "serve", "--stop-on-eof", *extra,
                                                       stdin=asyncio.subprocess.PIPE, cwd=root)
         cleanup.push_async_callback(stop_server, server)
-        await asyncio.wait_for(ready.wait(), 90 if args.contained else 15)
-        entry = registry.entries["relay:" + device].copy()
+        provider = "relay:" + device
+        def inventory():
+            require(server.returncode is None, "Packaged Relay exited")
+            return next((e for e in command_core("inventory") if e["provider"] == provider
+                         and e["reason"] in (None, "model_unavailable")), None)
+        entry = await until(inventory, 90 if args.contained else 15)
         require(entry["model"] == args.model, "Inventory mismatch")
         require(entry["loaded"] == args.loaded, "Unexpected model load state")
         expected_roles = {"answer", "reviewer"} if args.contained else {"answer", "main", "reviewer"}
         require(set(entry["roles"]) == expected_roles and entry["synthetic_only"], "Wrong adapter roles or scope")
-        if args.contained:
-            require(entry["ready"] and entry["context_tokens"] == 8192, "Cold start unavailable")
-            def dispatch(objective, work=None):
-                chunks.clear()
-                rid = uuid.uuid4().hex
-                payload = dict(v=1, request_id=rid, objective=objective, input="", checkpoint=None)
-                if work:
-                    payload["work"] = work
-                request = dict(device=device, model=args.model, id=rid, deadline=time.time() + 90)
-                return rid, asyncio.create_task(mesh.complete(request, json.dumps(payload).encode()))
+        placement = dict(provider=provider, model=args.model, device=device)
+        def finished(task):
+            status = command_core("status", task_id=task)
+            require(status["state"] not in ("paused", "cancelled"), "Unexpected terminal state")
+            return status["state"] == "waiting"
 
-            rid, task = dispatch("Synthetic exercise. Answer only with the number 42.")
-            answer = validate_answer(await asyncio.wait_for(task, 95), rid, set())
-            require(answer["text"] == "".join(chunks) and answer["text"].strip() == "42", "Wrong answer")
-            print("Cold-start answer and stream verified", flush=True)
-            rid, task = dispatch("Count from 1 through 300, writing each number in order.")
-            async with asyncio.timeout(90):
-                while not chunks and not task.done():
-                    await asyncio.sleep(.02)
-            require(chunks and not task.done(), "Missed cancellation window")
-            ready.clear()
-            mesh.cancel(device, rid)
+        async def approve(task, role):
+            await until(lambda: mesh.disclosures.pending)
+            rid, = mesh.disclosures.pending
+            scope = command_core("disclosure", request_id=rid)
+            require(scope["task_id"] == task and scope["role"] == role and scope["state"] == "pending"
+                    and scope["runtime"] == pin and scope["fingerprint"] == joined["fingerprint"]
+                    and scope["request_id"] == rid and scope["model"] == args.model
+                    and scope["device"] == device and scope["synthetic_only"] is True, "Incorrect disclosure scope")
+            check_material(scope, role, rid)
+            command_core("approve_disclosure", request_id=rid, scope=scope["scope"])
             try:
-                await asyncio.wait_for(task, 5)
-            except ProviderError:
+                command_core("approve_disclosure", request_id=rid, scope=scope["scope"])
+            except StoreError:
                 pass
             else:
-                raise RuntimeError("Cancelled request produced a result")
-            async with asyncio.timeout(20):
-                while not registry.entries["relay:" + device]["ready"]:
-                    await ready.wait()
-                    ready.clear()
+                raise RuntimeError("Replayed disclosure accepted")
+            return rid
+
+        chunks = []
+        if args.contained or args.loaded:
+            task = command_core("new_demo", fixture_id="containment" if args.contained else "storage")
+            command_core("configure", task_id=task, **placement)
+            if args.contained:
+                require(entry["ready"] and entry["context_tokens"] == 8192, "Cold start unavailable")
+                pin = args.contained.removeprefix(cpu.PREFIX)
+                wrong = ("0" if pin[0] != "0" else "1") + pin[1:]
+                command_core("pin_runtime", device=device, fingerprint=joined["fingerprint"],
+                             runtime=wrong, role="answer")
+                try:
+                    command_core("run", task_id=task)
+                except StoreError:
+                    saved = command_core("show", task_id=task)
+                    require(not saved["queue"] and not saved["requests"] and not saved["turns"],
+                            "Mismatched runtime queued or charged work")
+                else:
+                    raise RuntimeError("Mismatched runtime admitted")
+                for role in ("answer", "reviewer"):
+                    command_core("pin_runtime", device=device, fingerprint=joined["fingerprint"],
+                                 runtime=pin, role=role)
+            command_core("run", task_id=task)
+            if args.contained:
+                rid = await approve(task, "answer")
+            await until(lambda: finished(task))
+            events = command_core("show", task_id=task)["events"]
+            chunks = [json.loads(e["content"])["text"] for e in events if e["kind"] == "stream"]
+            answers = [json.loads(e["content"])["text"] for e in events if e["kind"] == "answered"]
+            require(chunks and answers == ["".join(chunks)], "Stream mismatch")
+        if args.contained:
+            require(answers[0].strip() == "42" and command_core("disclosure", request_id=rid)["state"]
+                    == "consumed", "Wrong marker or missing grant consumption")
+            print("Cold-start answer, stream and one-use grant verified", flush=True)
+            command_core("demo_ask", task_id=task, question_index=0)
+            rid = await approve(task, "answer")
+            previous = mesh.peers[device]
+            def streaming():
+                row = command_core("request_status", request_id=rid)["request"]
+                require(row["status"] == "in_flight" and rid in service.jobs, "Missed cancellation window")
+                return row["stream_sequence"] > 0
+            await until(streaming)
+            command_core("cancel", task_id=task)
+            row = command_core("request_status", request_id=rid)["request"]
+            require(row["status"] == "invalidated" and row["outcome"] == "cancelled",
+                    "Cancellation did not invalidate the active attempt")
+            await until(lambda: (inventory() or {}).get("ready") and rid not in service.jobs
+                        and device in mesh.peers and mesh.peers[device] is not previous, 25)
+            require(command_core("status", task_id=task)["state"] == "cancelled", "Cancellation lost")
             print("In-flight cancellation and reconnect verified", flush=True)
-            work = {"role": "reviewer", "excerpt": {"ref": "cache:1",
-                    "text": "A cache entry has expires_at and value. The code always returns value."}}
-            rid, task = dispatch("Review this synthetic cache bug and suggest a test.", work)
-            review = validate_answer(await asyncio.wait_for(task, 95), rid, {"cache:1"})
-            require(review["refs"] == ["cache:1"] and not chunks, "Invalid review or leaked JSON")
-            print("Reviewer answer and reference verified", flush=True)
-        if args.loaded:
-            fixture = SYNTHETIC_FIXTURES["storage"]
-            rid = uuid.uuid4().hex
-            payload = json.dumps(dict(v=1, request_id=rid, objective=fixture["objective"],
-                                      input=fixture["questions"][0], checkpoint=None)).encode()
-            request = dict(device=device, model=args.model, id=rid, deadline=time.time() + 90)
-            raw = await asyncio.wait_for(mesh.complete(request, payload), 95)
-            result = validate_answer(raw, rid, set())
-            require(result["op"] == "answer" and
-                    chunks and "".join(chunks) == result["text"], "Stream mismatch")
+            parent = command_core("new_demo", fixture_id="delegation")
+            command_core("configure_reviewer", task_id=parent, **placement)
+            command_core("run", task_id=parent)
+            await until(lambda: mesh.disclosures.pending)
+            child = command_core("review", task_id=parent)["child"]["id"]
+            rid = await approve(child, "reviewer")
+            await until(lambda: rid not in service.jobs)
+            require(command_core("disclosure", request_id=rid)["state"] == "consumed"
+                    and command_core("status", task_id=child)["state"] == "completed",
+                    "Reviewer did not complete with a consumed grant")
+            await until(lambda: finished(parent), 10)
+            review = command_core("review", task_id=parent)
+            require(review["delegation"]["state"] == "completed", "Review failed")
+            require(not any(e["kind"] == "stream" for e in command_core("show", task_id=child)["events"]),
+                    "Provisional reviewer JSON leaked")
+            print("Reviewer scope and answer verified", flush=True)
         for path in state.iterdir():
             check(path)
         mesh.revoke(device)
@@ -192,5 +233,9 @@ if __name__ == "__main__":
             parser.error("Use --contained with --gguf, contained CPU model and no --loaded")
     if os.name != "nt" or not 1 <= options.port <= 65535:
         parser.error("Requires Windows and a valid loopback port")
-    with tempfile.TemporaryDirectory() as temp, closing(sqlite3.connect(":memory:")) as conn:
-        asyncio.run(smoke(Path(temp), conn, options))
+    with tempfile.TemporaryDirectory() as temp:
+        state = directory(Path(temp) / "peer")
+        vault = MemoryVault()
+        initialize(state, vault)
+        with Store(state) as store:
+            asyncio.run(smoke(Path(temp), store, vault, options))

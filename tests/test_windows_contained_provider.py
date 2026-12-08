@@ -16,14 +16,99 @@ from unittest.mock import AsyncMock, Mock, call, patch
 from charis import windows_contained as cpu
 from charis.provider import ProviderError, OutputLimitExceeded
 from charis.relay import Relay
-from charis.wire import ProtocolError
+from charis.relay_protocol import message
+from charis.wire import ProtocolError, decode, encode, frame
 
 RID = "a" * 32
+PIN = "b" * 64
 PAYLOAD = {"v": 1, "request_id": RID, "objective": "synthetic-test-marker",
            "input": "", "checkpoint": None}
 
 
 class PipeTests(unittest.TestCase):
+    def test_feature_query_uses_win32_bool_and_dword(self):
+        with patch.object(cpu, "os", name="os") as platform, \
+                patch.object(cpu.ctypes, "WinDLL", create=True) as dll:
+            platform.name = "posix"
+            self.assertFalse(cpu._has_avx2())
+            dll.assert_not_called()
+            platform.name = "nt"
+            present = dll.return_value.IsProcessorFeaturePresent
+            for result in (0, 1, 0x100):
+                present.return_value = result
+                self.assertEqual(cpu._has_avx2(), bool(result))
+                present.assert_called_with(40)
+                self.assertEqual(present.argtypes, [cpu.W.DWORD])
+                self.assertIs(present.restype, cpu.W.BOOL)
+
+    def test_one_cpu_backend_is_pinned_and_no_other_plugin_is_staged(self):
+        build = Path("build")
+        files = cpu.source_files(build, Path("weights"))
+        expected = "ggml-cpu-haswell.dll" if cpu.AVX2 else "ggml-cpu-x64.dll"
+        self.assertEqual([name for name in files if name.startswith("ggml-cpu-")], [expected])
+        self.assertEqual(files[expected], build / "cpu" / expected)
+        self.assertIn(expected, cpu.POLICY["backend"])
+        self.assertEqual(set(files) | {"policy"}, set(cpu.RUNTIME_FILES))
+
+    def test_direct_cancel_during_binding_is_attempt_scoped(self):
+        with patch.object(cpu.Contained, "metadata", return_value=()):
+            adapter = cpu.Contained(Path("fixture"), cpu.PREFIX + PIN)
+        cancel = threading.Event()
+
+        @contextmanager
+        def verifying(event):
+            adapter.cancel("b" * 32)
+            self.assertFalse(event.is_set())
+            adapter.cancel(RID)
+            self.assertTrue(event.is_set())
+            yield
+
+        with patch.object(cpu, "validate_endpoint"), patch.object(adapter, "verified", verifying), \
+                patch.object(cpu.subprocess, "Popen") as start:
+            with self.assertRaises(ProviderError):
+                adapter.verify_binding(PIN, cancel, request_id=RID)
+            self.assertIsNone(adapter.active)
+            start.assert_not_called()
+
+    def test_prepare_and_launch_recheck_the_same_pin_and_environment(self):
+        with patch.object(cpu.Contained, "metadata", return_value=()):
+            adapter = cpu.Contained(Path("fixture"), cpu.PREFIX + PIN)
+        cancel = threading.Event()
+        payload = json.dumps(PAYLOAD).encode()
+        def launch(expected):
+            return adapter.complete_bound(payload, model=cpu.MODEL, cancel=cancel,
+                                          on_chunk=None, expected=expected)
+        env = {"TEMP": "verified"}
+        with patch.object(cpu, "validate_endpoint"), patch.object(cpu, "environment", return_value=env), \
+                patch.object(adapter, "verified", side_effect=lambda *args: nullcontext()) as verify, \
+                patch.object(cpu, "profile", return_value=nullcontext("sid")) as profile, \
+                patch.object(cpu, "runtime_acl"), patch.object(cpu.subprocess, "Popen") as start, \
+                patch.object(cpu.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
+                patch.object(cpu, "collect", return_value=b"42"):
+            for bad in (None, PIN.upper(), PIN[:-1], "0" * 64):
+                with self.assertRaises(ProviderError):
+                    adapter.verify_binding(bad, cancel, request_id=RID)
+                with self.assertRaises(ProviderError):
+                    launch(bad)
+            verify.assert_not_called()
+            adapter.verify_binding(PIN, cancel, request_id=RID)
+            profile.assert_not_called()
+            start.assert_not_called()
+            with patch.object(adapter, "verified", side_effect=ProviderError("drift")):
+                with self.assertRaisesRegex(ProviderError, "drift"):
+                    launch(PIN)
+            self.assertIsNone(adapter.active)
+            start.assert_not_called()
+            self.assertEqual(json.loads(launch(PIN))["text"], "42")
+            self.assertEqual(verify.call_args_list, [call(cancel), call(cancel, env)])
+            self.assertIs(start.call_args.kwargs["env"], env)
+            cancel.set()
+            with self.assertRaises(ProviderError):
+                adapter.verify_binding(PIN, cancel, request_id=RID)
+            with self.assertRaises(ProviderError):
+                launch(PIN)
+            start.assert_called_once()
+
     def invoke(self, code, cancel=None, chunk=None):
         with subprocess.Popen([sys.executable, "-I", "-c", "import sys, time\n" + code],
                               stdin=-1, stdout=-1, stderr=-1) as process:
@@ -76,7 +161,7 @@ sys.stdout.buffer.write(bytes([172]))
             adapter.runtime = Path(tmp)
             for name in cpu.RUNTIME_FILES:
                 (adapter.runtime / name).touch()
-            files = {"model.gguf": cpu.WEIGHTS, "engine.exe": "initial"}
+            files = {"model.gguf": cpu.WEIGHTS, "engine.exe": "initial", cpu.CPU_BACKEND: "pinned"}
             with patch.object(cpu, "os_build", return_value="a") as os_build, \
                     patch.object(cpu, "environment", return_value={"TEMP": "x"}) as env, \
                     patch.object(cpu, "hash_files", return_value=files):
@@ -88,7 +173,7 @@ sys.stdout.buffer.write(bytes([172]))
                 with self.assertRaisesRegex(ProviderError, "inventory"), adapter.verified(None):
                     self.fail("unexpected staged entry accepted")
                 unexpected.unlink()
-                for obj, key in ((files, "engine.exe"), (files, "model.gguf"),
+                for obj, key in ((files, "engine.exe"), (files, "model.gguf"), (files, cpu.CPU_BACKEND),
                                  (cpu.POLICY, "context"), (env.return_value, "TEMP")):
                     with patch.dict(obj, {key: "changed"}), self.assertRaises(ProviderError):
                         with adapter.verified(None):
@@ -202,6 +287,29 @@ sys.stdout.buffer.write(bytes([172]))
                 endpoint = cpu.PREFIX + cpu.fingerprint(cpu.inspect(build, model))
                 with cpu.managed(build, model, endpoint) as adapter:
                     self.assertTrue(adapter.inventory()[0])
+                    pin = adapter.runtime_digest()
+                    adapter.verify_binding(pin, threading.Event(), request_id=RID)
+                    staged = adapter.runtime / "engine.exe"
+                    # Even after restoring owner write access, the prepare-to-launch
+                    # interval must not allow replacement or in-place writes.
+                    cpu.runtime_acl([staged], writable=True)
+                    try:
+                        with self.assertRaises(OSError):
+                            staged.write_bytes(b"changed")
+                        with self.assertRaises(OSError):
+                            staged.rename(adapter.runtime / "renamed.exe")
+                        self.assertEqual(staged.read_bytes(), b"fixture")
+                    finally:
+                        cpu.runtime_acl([staged])
+                    changed = dict(cpu.environment(), TEMP="changed")
+                    with patch.object(cpu, "environment", return_value=changed), \
+                            patch.object(cpu.subprocess, "Popen") as start:
+                        with self.assertRaises(ProviderError):
+                            adapter.verify_binding(pin, threading.Event(), request_id=RID)
+                        with self.assertRaises(ProviderError):
+                            adapter.complete_bound(json.dumps(PAYLOAD).encode(), model=cpu.MODEL,
+                                                   expected=pin, cancel=threading.Event(), on_chunk=None)
+                        start.assert_not_called()
                     ids = []
                     for _ in range(2):
                         with adapter.request_runtime(RID, threading.Event()):
@@ -218,15 +326,76 @@ sys.stdout.buffer.write(bytes([172]))
 
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
+    async def test_managed_handshake_rejects_drift_before_ack_or_inference(self):
+        prepare = message("prepare", request_id=RID, model=cpu.MODEL, role="answer", runtime=PIN)
+        for change in (None, {"role": "reviewer"}, {"runtime": "c" * 64},
+                       {"model": "other"}, {"request_id": "d" * 32}, {"payload": "{"},
+                       {"payload": json.dumps(dict(PAYLOAD, request_id="e" * 32))},
+                       {"payload": json.dumps(dict(PAYLOAD, work={"role": "reviewer"}))}, {}):
+            with self.subTest(change=change):
+                relay = object.__new__(Relay)
+                relay.config = {"device": RID, "model": cpu.MODEL}
+                relay.tls = Mock()
+                relay.cancel = relay.request_id = None
+                relay.db = sqlite3.connect(":memory:")
+                self.addCleanup(relay.db.close)
+                relay.db.execute("CREATE TABLE attempts(id TEXT PRIMARY KEY, state TEXT)")
+                relay.adapter = Mock(spec=cpu.Contained)
+                relay.adapter.inventory.return_value = (True, 8192)
+                relay.adapter.runtime_digest.return_value = PIN
+                if change is None:
+                    relay.adapter.verify_binding.side_effect = ProviderError("drift")
+                relay.adapter.complete_bound.return_value = b"{}"
+                reader = asyncio.StreamReader()
+                writer = Mock(drain=AsyncMock(), wait_closed=AsyncMock())
+                sent = []
+                def feed(value):
+                    reader.feed_data(frame(encode(value, 4096)))
+                def write(data):
+                    value = decode(data[4:])
+                    if value["kind"] in ("hello", "managed_inventory", "ping"):
+                        return
+                    sent.append(value["kind"])
+                    if value["kind"] == "bound":
+                        self.assertEqual(value, dict(prepare, kind="bound"))
+                        feed({**prepare, "kind": "bound_dispatch", "payload": json.dumps(PAYLOAD),
+                              "timeout": 10, **change})
+                    elif value["kind"] in ("result", "error"):
+                        reader.feed_eof()
+                writer.write.side_effect = write
+                feed(message("welcome", device=RID))
+                feed(prepare)
+                with patch("charis.relay.connect", new=AsyncMock(return_value=(reader, writer))), \
+                        self.assertRaises(ProtocolError if change else asyncio.IncompleteReadError):
+                    await asyncio.wait_for(relay.session(), 3)
+                writer.close.assert_called_once()
+                writer.wait_closed.assert_awaited_once()
+                self.assertEqual(relay.db.execute("SELECT * FROM attempts").fetchall(),
+                                 [(RID, "finished_or_uncertain")])
+                relay.adapter.verify_binding.assert_called_once()
+                self.assertEqual(relay.adapter.verify_binding.call_args.kwargs["request_id"], RID)
+                relay.adapter.complete.assert_not_called()
+                self.assertIsNone(relay.delivery)
+                self.assertIsNone(relay.request_id)
+                if change == {}:
+                    self.assertEqual(sent, ["bound", "ack", "result"])
+                    relay.adapter.complete_bound.assert_called_once()
+                    self.assertEqual(relay.adapter.complete_bound.call_args.kwargs["expected"], PIN)
+                else:
+                    self.assertEqual(sent, ["error"] if change is None else ["bound"])
+                    relay.adapter.complete_bound.assert_not_called()
+
     async def test_ready_is_independent_of_loaded(self):
         relay = object.__new__(Relay)
         relay.adapter = object.__new__(cpu.Contained)
+        relay.adapter.runtime_digest = lambda: PIN
         relay.config = {"model": cpu.MODEL}
         relay.send = AsyncMock(side_effect=asyncio.CancelledError)
         relay.inventory = lambda: (True, 8192)
         with self.assertRaises(asyncio.CancelledError):
             await relay.heartbeat()
         value = relay.send.call_args.args[0]
+        self.assertEqual((value["kind"], value["runtime"]), ("managed_inventory", PIN))
         self.assertTrue(value["ready"])
         self.assertFalse(value["loaded"])
         self.assertCountEqual(value["roles"], ["answer", "reviewer"])

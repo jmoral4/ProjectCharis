@@ -45,7 +45,7 @@ agent hash. This check applies only to the HTTP path.
 
 ## Build and pair
 
-Upgrade both Core and Relay to Relay protocol 4. Earlier versions, including 3,
+Upgrade both Core and Relay to Relay protocol 5. Earlier versions, including 4,
 are rejected before dispatch. Existing pairing files do not need to be recreated
 solely for the protocol update.
 Build and check the actual package.

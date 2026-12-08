@@ -1,0 +1,82 @@
+{
+  "v": 2,
+  "created_at": "2026-12-08T22:10:35.213473+00:00",
+  "checks": {
+    "managed_inventory": "pass",
+    "private_denied": "pass",
+    "arbitrary_demo_input_denied": "pass",
+    "replay_denied": "pass",
+    "real_answer_42": "pass",
+    "cancel_and_queue_recovery": "pass",
+    "structured_main_denied_before_dispatch": "pass",
+    "real_reviewer_scripted_parent": "pass",
+    "revoke_during_generation": "pass"
+  },
+  "private_eligible": false,
+  "cancel_to_next_answer_seconds": 22.213,
+  "reconnect_attempt_denial": "unverified: no subsequent handshake observed",
+  "revision": "eafb9798c44801d6de203d62a1a99b202a4cd377f2fd9ae8ec460f77585f22e1",
+  "core_os": "macOS 27.2",
+  "core_python": "3.15.2",
+  "relay": "Windows CPU AVX2",
+  "protocol": 5,
+  "runner": "scripts/validate-contained-remote.py",
+  "attempts_including_preliminary_reviewer": [
+    {
+      "role": "reviewer",
+      "status": "accepted",
+      "outcome": "answered",
+      "stream_bytes": 0,
+      "seconds_to_consumption": 4.499,
+      "seconds_to_accepted_answer": 35.557
+    },
+    {
+      "role": "answer",
+      "status": "accepted",
+      "outcome": "answered",
+      "stream_bytes": 2,
+      "seconds_to_consumption": 4.48,
+      "seconds_to_accepted_answer": 17.386
+    },
+    {
+      "role": "answer",
+      "status": "invalidated",
+      "outcome": "cancelled",
+      "stream_bytes": 1,
+      "seconds_to_consumption": 4.555,
+      "seconds_to_accepted_answer": null
+    },
+    {
+      "role": "answer",
+      "status": "accepted",
+      "outcome": "answered",
+      "stream_bytes": 2,
+      "seconds_to_consumption": 4.568,
+      "seconds_to_accepted_answer": 17.144
+    },
+    {
+      "role": "reviewer",
+      "status": "accepted",
+      "outcome": "answered",
+      "stream_bytes": 0,
+      "seconds_to_consumption": 4.639,
+      "seconds_to_accepted_answer": 35.969
+    },
+    {
+      "role": "answer",
+      "status": "accepted",
+      "outcome": "answered",
+      "stream_bytes": 2,
+      "seconds_to_consumption": 4.488,
+      "seconds_to_accepted_answer": 17.348
+    },
+    {
+      "role": "answer",
+      "status": "invalidated",
+      "outcome": "device_revoked",
+      "stream_bytes": 1,
+      "seconds_to_consumption": 4.584,
+      "seconds_to_accepted_answer": null
+    }
+  ]
+}

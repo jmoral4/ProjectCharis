@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from charis.core import Core
 from charis.relay_files import directory, write_new
-from charis.schema import migrate_to_v2, migrate_to_v3, migrate_to_v4, migrate_to_v5
+from charis.schema import migrate_to_v2, migrate_to_v3, migrate_to_v4, migrate_to_v5, migrate_to_v6, migrate_to_v7
 from charis.store import Store, StoreError, MAX_OBJECTIVE_BYTES, RECOVERY_RESERVE_BYTES
 
 
@@ -206,10 +206,38 @@ class MigrationTests(unittest.TestCase):
                     store.connection.execute("UPDATE tasks SET parent_task_id=?, parent_turn_id=? WHERE id=3",
                                              (parent, turn))
 
+    def test_failed_v7_migration_preserves_v6_store_and_checkpoint(self):
+        path = self.legacy_v4()
+        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            for migrate in (migrate_to_v5, migrate_to_v6):
+                db.execute("BEGIN IMMEDIATE")
+                migrate(db)
+                db.execute("COMMIT")
+        before = path.read_bytes()
+
+        def fail(db):
+            migrate_to_v7(db)
+            raise RuntimeError("v7 interrupted")
+
+        with patch("charis.store.migrate_to_v7", fail), self.assertRaisesRegex(RuntimeError, "v7 interrupted"):
+            with Store(self.state):
+                self.fail("Interrupted migration committed")
+        self.assertEqual(path.read_bytes(), before)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='disclosures'").fetchone())
+        with Store(self.state) as store:
+            self.assertEqual(store.show(1)["checkpoint_event_id"], 2)
+            self.assertEqual(store.connection.execute("SELECT count(*) FROM disclosures").fetchone()[0], 0)
+            self.assertEqual(store.connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_incomplete_current_schema_and_invalid_identity_refused_on_reopen(self):
         for index, change in enumerate(("DELETE FROM metadata WHERE key='store_id'",
                        "UPDATE metadata SET value='not-an-identity' WHERE key='store_id'",
                        "ALTER TABLE requests RENAME COLUMN stream_bytes TO obsolete",
+                       "DROP TABLE disclosures",
+                       "ALTER TABLE disclosures RENAME COLUMN scope TO obsolete",
                        "ALTER TABLE delegations RENAME COLUMN revision TO obsolete")):
             with self.subTest(change=change):
                 state = self.state / str(index)

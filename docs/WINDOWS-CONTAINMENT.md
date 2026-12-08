@@ -81,7 +81,7 @@ covers real generation and interruption **before** the engine and launcher
 hardening. Neither recorded fingerprint validates the current implementation.
 The HTTP provider retains its resident-model requirement. This adapter
 advertises `loaded=false` and `ready=true` for an available cold start. In
-Relay protocol 4 its `roles` are `answer` and `reviewer`, never structured
+Relay protocol 5 its `roles` are `answer` and `reviewer`, never structured
 `main` (including synthesis). Select a different main before enabling review.
 None of these claims grants authority to handle private data.
 
@@ -113,7 +113,7 @@ python scripts/windows-relay.py --state-dir $state serve --runtime relay/dist/co
 ```
 
 Independently compare fingerprints, approve at Core, and use bundled synthetic
-tasks only. Stop with Ctrl+C. Supervisors may use `--stop-on-eof` and close the
+tasks only. Follow the [Core pin and disclosure steps](REMOTE-DISCLOSURE.md) for each attempt. Stop with Ctrl+C. Supervisors may use `--stop-on-eof` and close the
 dedicated stdin pipe for graceful teardown. Revoke at Core and disconnect
 locally when retiring the pairing. An ungraceful Relay exit can leave a
 disposable profile and staged model copy. The native launcher loses its
@@ -126,10 +126,17 @@ with read/execute access; its grant is removed and profile deleted on exit.
 The paired digest covers the staged files, policy, adapter and ACL helper
 source, OS build and revision, and a hash of the six selected
 environment values. It excludes system DLL bytes, the surrounding Python
-interpreter and Core. Inventory checks metadata. Each request rehashes
-staged files with write/delete sharing denied through inference. The engine
-loads fixed baseline CPU libraries by absolute filename with System32-only
-dependency resolution. It does not enumerate plugins. Changing
+interpreter and Core. Inventory checks metadata. Relay holds all staged
+files open without write/delete sharing for the managed session, including
+the wait between verification and delivery. It rehashes them before returning
+the protocol 5 receipt and again before launch. The launcher uses the same
+environment snapshot whose hash passed that final check. Windows hosts reporting
+`PF_AVX2_INSTRUCTIONS_AVAILABLE` use the archive's `ggml-cpu-haswell.dll`.
+Other hosts use `ggml-cpu-x64.dll`. The policy and manifest bind exactly
+one of these files. The engine checks the same feature, requires a positive
+backend score for the AVX2 variant and loads fixed libraries by absolute
+filename with System32-only dependency resolution. It does not enumerate
+plugins or retry with a different backend. Changing
 the bound runtime requires fresh validation and pairing. No model-selected
 path, switch, HTTP fallback or automatic download exists.
 
@@ -153,18 +160,72 @@ engine suppress WER UI and heap collection for their processes. This does
 not override administrator dump policy or prove no dump can be written.
 
 This local pairing pin is an operator choice. The digest is unsigned and
-does not attest the host to Core. The current protocol has no per-dispatch
-private disclosure grant or remote attestation. Keep private use disabled.
+does not attest the host to Core. Protocol 5 exercises one-use disclosure
+grants on synthetic tasks only. Keep private use disabled.
 
 ### Disposable loopback validation
 
 After building the archive, run the Windows smoke script with the locally
-validated endpoint. This uses a real TLS Mesh and packaged Relay with an
-in-memory test scheduler. It needs no Mac host or externally shared invite.
+validated endpoint. This uses a real TLS Mesh and packaged Relay with a
+disposable Core store. It needs no Mac host or externally shared invite.
+Run one model exercise at a time so that simultaneous CPU inference does
+not consume the 90-second request budget. If multiple OpenSSL installations
+are available, set `CHARIS_OPENSSL` to the absolute path of a trusted
+`openssl.exe` for this shell. The smoke runner uses the real Core command
+handlers in process, an in-memory Core key vault and Windows Credential
+Manager for the packaged Relay. It compares each preview with the bundled
+fixture before approving, checks replay denial and tests cancellation,
+reconnection, reviewer isolation and revocation.
 
 ```powershell
 python scripts/smoke-windows-relay.py --contained $endpoint --model mistral-nemo:contained-cpu --gguf $gguf
 ```
+
+### Protocol 5 results on 8 December 2026
+
+At `eafb979`, Windows build 10.0.26300.10075, Python 3.12.11 and an
+AMD Ryzen 9 7900X ran the [native lifecycle checks](evidence/2026-12-08-containment/windows-protocol5.json)
+with the b13077 AVX2 DLL and Mistral Nemo. The worker returned `42` with
+matching stream and end-of-generation. After the first generated digit,
+cancellation stopped the engine in 1.172 seconds and killing the launcher
+stopped it in 0.843 seconds. Ten denial controls remain unverified. The
+report omits the environment hash and cannot authorize a deployment.
+
+The packaged Windows loopback run rejected an incorrect certificate and a
+wrong runtime pin. The latter left no queue item, turn or request. The valid
+run returned the marker, rejected repeat approval, cancelled an active
+stream and reconnected with a fresh peer. A separately approved reviewer
+completed without streaming its operation. Core revoked the device and
+the packaged Relay disconnected. All 14 packaged Python modules matched
+their checkout bytes. The seven staged executable and library digests
+matched the native report.
+
+The Windows journal recorded seven distinct terminal attempt IDs for the
+Mac LAN exercise, including a separate reviewer run. The earlier baseline
+journal had five. These counts include interrupted attempts. They do not
+establish successful delivery. Both Relay supervisors exited cleanly.
+Windows verified removal of the two disposable credentials and found no
+remaining staged runtime, test profile, worker or engine. The local
+invitation key and journals were removed.
+
+On `903200e` (test-only changes after `eafb979`), Windows ran
+`python -m unittest discover -s tests -v` from an x64 MSVC shell with
+`CHARIS_OPENSSL` and `CHARIS_GITLEAKS` set. Of 288 tests, 223 passed and
+65 skipped, including POSIX owner sockets, native Mac checks and a Windows
+ownership check requiring an elevated token. Earlier discovery exposed
+environment mocks that removed empty Git configuration values in Windows
+child processes. Isolated mocks fixed the two validation failures. The
+Release WPF build, headless Windows contracts and packaged HTTP fixture
+smoke passed. No interactive desktop approval flow was tested.
+
+Earlier baseline x64 reviewer attempts exceeded 90 seconds, including an
+isolated retry. The new build both selected the pinned AVX2 library and
+asked for a review of at most 40 words. The exercise cannot attribute the
+improvement to either change alone. The job limits, request deadline and
+output validation stayed in force. The non-AVX2 path on this revision,
+GPU execution and unrestricted owner material were not exercised.
+
+### Historical comparison
 
 The historical protocol 3 Windows run rejected a mismatched certificate pin, paired with the
 correct one, reported 8192 tokens with cold-start readiness and returned
@@ -178,4 +239,4 @@ On a disposable paired Core, `scripts/validate-contained-remote.py` also checks
 the current role advertisement and both rejected structured-main placements
 before running a scripted parent with the remote reviewer. The runner sends
 bundled input only and revokes the selected device. The protocol 3 evidence
-above does not verify these new protocol 4 checks on hardware.
+above does not verify these protocol 5 checks on hardware.

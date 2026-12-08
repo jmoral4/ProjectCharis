@@ -74,7 +74,7 @@ class WindowsCertificateToolTests(unittest.TestCase):
             for value in ("", "openssl.exe", r"C:openssl.exe", r"\bin\openssl.exe",
                           r"\\server\share\openssl.exe", r"\\?\C:\tools\openssl.exe",
                           r"C:\tools\..\bin\openssl.exe", r"C:\tools\openssl.cmd"):
-                with self.subTest(value=value), patch.dict(os.environ, {"CHARIS_OPENSSL": value}), \
+                with self.subTest(value=value), patch.object(os, "environ", {"CHARIS_OPENSSL": value}), \
                         self.assertRaisesRegex(StoreError, "CHARIS_OPENSSL"):
                     openssl_tool.openssl("version")
             defaults.assert_not_called()
@@ -84,11 +84,12 @@ class WindowsCertificateToolTests(unittest.TestCase):
     def test_default_must_have_one_verified_install_and_is_used_directly(self):
         paths = (Path(r"C:\Program Files\Git\usr\bin\openssl.exe"),
                  Path(r"C:\Program Files\OpenSSL-Win64\bin\openssl.exe"))
-        with patch.dict(os.environ, {"PATH": "."}), patch.object(openssl_tool.shutil, "which") as search, \
+        # Restoring os.environ via clear/update can silently unset empty
+        # values in the Windows process environment inherited by later tests.
+        with patch.object(os, "environ", {"PATH": "."}), patch.object(openssl_tool.shutil, "which") as search, \
                 patch.object(openssl_tool, "_windows_executable", side_effect=lambda path: path), \
                 patch.object(openssl_tool, "_windows_defaults") as defaults, \
                 patch.object(openssl_tool.subprocess, "run") as launch:
-            os.environ.pop("CHARIS_OPENSSL", None)
             for choices in ((), paths):
                 defaults.return_value = choices
                 with self.assertRaisesRegex(StoreError, "No unique"):

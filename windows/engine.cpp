@@ -86,7 +86,11 @@ int main() {
     staged(directory, L"libomp.dll");
     staged(directory, L"ggml-base.dll");
     auto ggml = staged(directory, L"ggml.dll");
-    auto cpu = staged(directory, L"ggml-cpu-x64.dll");
+    // The adapter pins and stages exactly one backend. Never discover or
+    // substitute another DLL when the selected backend fails to load.
+    const bool avx2 = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE);
+    auto cpu = staged(directory, avx2 ? L"ggml-cpu-haswell.dll" : L"ggml-cpu-x64.dll");
+    if (avx2 && symbol<int (*)()>(cpu, "ggml_backend_score")() <= 0) return 3;
     auto llama = staged(directory, L"llama.dll");
     auto reg = symbol<decltype(&ggml_backend_cpu_reg)>(cpu, "ggml_backend_cpu_reg")();
     if (!reg) return 3;

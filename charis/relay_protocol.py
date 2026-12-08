@@ -1,11 +1,11 @@
-"""Relay protocol 4: authenticated inventory names the adapter's work roles."""
+"""Relay protocol 5: verify managed runtimes before disclosing material."""
 import asyncio
 import ipaddress
 import re
 import struct
 from .wire import ProtocolError, encode, decode, frame
 
-VERSION = 4
+VERSION = 5
 WORK_ROLES = ("answer", "main", "reviewer")  # main includes post-review synthesis
 MAX_FRAME = 512 * 1024  # Escaped 64 KiB inference envelope plus transport metadata.
 MAX_JOIN_FRAME = 16 * 1024  # PEM CSR, bounded label and invitation.
@@ -55,6 +55,10 @@ def validate(value):
         "result": {"request_id", "payload"},
         "error": {"request_id", "reason"}, "ping": set(), "pong": set(),
     }
+    shapes["managed_inventory"] = shapes["inventory"] | {"runtime"}
+    shapes["prepare"] = {"request_id", "runtime", "role", "model"}
+    shapes["bound"] = shapes["prepare"]
+    shapes["bound_dispatch"] = shapes["dispatch"] | {"runtime", "role"}
     if (type(value) is not dict or type(value.get("v")) is not int or value["v"] != VERSION
             or type(value.get("kind")) is not str or value["kind"] not in shapes
             or set(value) != shapes[value["kind"]] | {"v", "kind"}):
@@ -70,7 +74,7 @@ def validate(value):
     for field in ("model", "label"):
         if field in value and any(ord(c) < 32 or ord(c) == 127 for c in value[field]):
             raise ProtocolError("Invalid Relay label")
-    for field in ("token", "fingerprint"):
+    for field in ("token", "fingerprint", "runtime"):
         if field in value and (type(value[field]) is not str or not re.fullmatch("[0-9a-f]{64}", value[field])):
             raise ProtocolError("Invalid pairing value")
     for field, maximum in (("revision", 2**63 - 1), ("sequence", 4096), ("timeout", 90)):
@@ -79,6 +83,8 @@ def validate(value):
     for field in ("loaded", "ready"):
         if field in value and type(value[field]) is not bool:
             raise ProtocolError("Invalid provider readiness")
+    if "role" in value and value["role"] not in ("answer", "reviewer"):
+        raise ProtocolError("Unsupported managed role")
     if "roles" in value:
         roles = value["roles"]
         if (type(roles) is not list or not 1 <= len(roles) <= len(WORK_ROLES)
@@ -102,8 +108,11 @@ async def read(reader, timeout=STALE_SECONDS, *, limit=MAX_FRAME):
     return await asyncio.wait_for(receive(), timeout)
 
 
-async def send(writer, value):
-    writer.write(frame(encode(validate(value), MAX_FRAME)))
+async def send(writer, value, *, guard=None):
+    data = frame(encode(validate(value), MAX_FRAME))
+    if guard is not None:
+        guard()
+    writer.write(data)
     await asyncio.wait_for(writer.drain(), 3)
 
 
@@ -113,8 +122,8 @@ class Sender:
         self.writer = writer
         self.lock = asyncio.Lock()
 
-    async def __call__(self, value, *, cancel=None):
+    async def __call__(self, value, *, cancel=None, guard=None):
         async with self.lock:
             if cancel is not None and cancel.is_set():
                 raise ProtocolError("Relay attempt is no longer active")
-            await send(self.writer, value)
+            await send(self.writer, value, guard=guard)

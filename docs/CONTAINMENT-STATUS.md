@@ -8,7 +8,7 @@ A passed report, paired device or `ready=true` inventory cannot grant private ac
 | Path | Verified | Private use |
 | --- | --- | --- |
 | macOS native CPU engine | [16 native controls](evidence/2026-12-08-containment/macos-security-review.json) at `236b2b9`, including terminal isolation, CPU inference and owner-death cleanup. | Experimental preflight hashes, not immutable runtime binding; no Core provider registered |
-| Windows managed CPU Relay | Historical build demonstrated model inference and Mac–Windows routing. The revised launcher's native fixture covers profile ACLs, job limits, the full-size pipe frame, cancellation and parent death; it does not revalidate model output or denial evidence. | Bundled synthetic sessions only |
+| Windows managed CPU Relay | [Protocol 5 synthetic run](REMOTE-DISCLOSURE.md#combined-macwindows-results) verified bound answers, scoped reviews, replay denial, cancellation, recovery and revocation on the AVX2 desktop. Current production isolation evidence is incomplete. | Bundled synthetic sessions only |
 | Existing loopback HTTP | Existing synthetic adapter and transport tests | Containment unverified |
 | GPU engines and RTX laptop | Not exercised here | Unverified |
 
@@ -80,12 +80,19 @@ this. The old disposable Core needed termination to replace its code; the
 updated Core shut down normally.
 
 The exercise above used Relay protocol 3, which separated readiness from
-resident weights. Current deployments require **Relay protocol 4**, with
+resident weights. Current deployments require **Relay protocol 5**, with
 explicit adapter work roles; upgrade Core and Relay together. Older Relay
 versions fail closed. Owner IPC remains version 2.
 The managed CPU worker reports `ready=true`, `loaded=false` when available for a
 new process. Core derives private eligibility from host-owned adapter policy,
 not writable inventory flags or remote assertions.
+
+## Protocol 5 synthetic qualification
+
+[Remote disclosure](REMOTE-DISCLOSURE.md) describes the one-use owner flow,
+the Mac CLI and Windows Relay boundary, and the remaining evidence gaps.
+A short-lived operator pin permits only synthetic qualification. Core still
+has no approved private runtime or remote attestation.
 
 ## Required before enabling private use
 
@@ -93,7 +100,7 @@ not writable inventory flags or remote assertions.
    policy, OS and launch configuration. Deny missing, stale or failed evidence
    at dispatch. Windows already verifies its local staged binding; Core still
    needs a trusted private-use contract for that binding.
-2. Persist and expose owner disclosure grants for each role and destination.
+2. Extend the synthetic one-use grants to independently reviewed private paths and clients.
    Reassignment and changed material need fresh approval. Pairing and readiness
    must not silently authorize private history.
 3. Register the Mac managed provider and test the complete private dispatch path

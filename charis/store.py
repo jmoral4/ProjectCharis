@@ -15,10 +15,10 @@ import sys
 from . import posix_state
 from .errors import CapacityExceeded, StoreError
 from .relay_files import open_database, posix_directory_fd, state_path
-from .schema import owner_id, migrate_to_v2, migrate_to_v3, migrate_to_v4, migrate_to_v5, migrate_to_v6, validate_schema
+from .schema import owner_id, migrate_to_v2, migrate_to_v3, migrate_to_v4, migrate_to_v5, migrate_to_v6, migrate_to_v7, validate_schema
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 MAX_OBJECTIVE_BYTES = 64 * 1024
 MAX_DATABASE_BYTES = 256 * 1024 * 1024
 MAX_SNAPSHOT_ROWS = 2000
@@ -87,7 +87,7 @@ class Store:
             if version in (0, 1):
                 with self._transaction():
                     migrate_to_v2(self.connection)
-            for target, migrate in ((3, migrate_to_v3), (4, migrate_to_v4), (5, migrate_to_v5), (6, migrate_to_v6)):
+            for target, migrate in ((3, migrate_to_v3), (4, migrate_to_v4), (5, migrate_to_v5), (6, migrate_to_v6), (7, migrate_to_v7)):
                 if version >= target:
                     continue
                 self.connection.execute("PRAGMA foreign_keys = OFF")

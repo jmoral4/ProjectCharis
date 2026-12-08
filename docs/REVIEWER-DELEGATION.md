@@ -165,7 +165,7 @@ the child shows running status and then its accepted answer. Output-cap finishes
 are rejected with `output_limit`, including through Relay. There is no automatic
 repair, coercion of invalid fields, inference retry or cloud fallback.
 
-Relay protocol **4** carries advertised adapter roles, the optional host-generated
+Relay protocol **5** carries advertised adapter roles, the optional host-generated
 `work` envelope and typed output-limit failures. Update and rebuild Core/Relay
 together; other protocol versions are rejected before receiving work. Pairing configuration and owner IPC retain
 their existing versions. Schema **5** adds review settings, delegation records,
