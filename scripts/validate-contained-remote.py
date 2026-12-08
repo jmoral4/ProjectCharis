@@ -13,6 +13,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from charis.client import call
+from charis.disclosure import NO_DISCLOSURE
 from charis.errors import StoreError
 from charis.windows_contained import MODEL
 from scripts.synthetic_disclosure import check_material
@@ -33,6 +34,28 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
+def wait_for_disclosure(command, task):
+    # Core commits the active ID before the Mesh job publishes its preview.
+    # Never follow a replacement attempt while waiting for that preview.
+    rid = None
+
+    def probe():
+        nonlocal rid
+        active = command("status", task_id=task)["active_request_id"]
+        if rid is None:
+            if not active:
+                return None
+            rid = active
+        require(active == rid, "Attempt ended or changed before disclosure")
+        try:
+            return rid, command("disclosure", request_id=rid)
+        except StoreError as error:
+            if str(error) != NO_DISCLOSURE:
+                raise
+            return None
+    return wait(probe, 40)
+
+
 def exercise(state, device, model, report, *, fingerprint, runtime):
     def command(name, **args):
         return call(state, name, args)
@@ -48,8 +71,7 @@ def exercise(state, device, model, report, *, fingerprint, runtime):
     report["checks"]["managed_inventory"] = "pass"
 
     def approve(task, role="answer"):
-        rid = wait(lambda: command("status", task_id=task)["active_request_id"], 40)
-        item = command("disclosure", request_id=rid)
+        rid, item = wait_for_disclosure(command, task)
         require(item["synthetic_only"] is True and item["state"] == "pending"
                 and item["task_id"] == task and item["request_id"] == rid
                 and item["device"] == device and item["model"] == model

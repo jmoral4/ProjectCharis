@@ -1,11 +1,15 @@
 """Core-only synthetic qualification. No Relay assertion enables private use."""
 import asyncio
 import hashlib
+import hmac
 import time
 
 from .errors import StoreError
 from .wire import encode
 from .windows_contained import MODEL
+
+
+NO_DISCLOSURE = "No managed disclosure for that attempt"
 
 
 class Disclosures:
@@ -19,7 +23,7 @@ class Disclosures:
     def pin(self, device, fingerprint, runtime, role):
         # A short-lived, independently compared test pin, never release evidence.
         if (role not in ("answer", "reviewer")
-                or self.mesh.allowed(device)["fingerprint"] != fingerprint):
+                or not hmac.compare_digest(self.mesh.allowed(device)["fingerprint"], fingerprint)):
             raise StoreError("Invalid runtime destination or role")
         if any(item["device"] == device and item["role"] == role
                for item, _ in self.pending.values()):
@@ -31,7 +35,7 @@ class Disclosures:
         device = request["device"]
         pin = self.pins.get((device, role))
         if (not pin or request["model"] != MODEL
-                or self.mesh.allowed(device)["fingerprint"] != pin[0]
+                or not hmac.compare_digest(self.mesh.allowed(device)["fingerprint"], pin[0])
                 or peer.runtime != pin[1] or time.monotonic() >= pin[2]):
             raise StoreError("Missing, expired or changed synthetic runtime pin")
         return pin
@@ -52,7 +56,7 @@ class Disclosures:
             return dict(row)
         pending = self.pending.get(request_id)
         if not pending:
-            raise StoreError("No managed disclosure for that attempt")
+            raise StoreError(NO_DISCLOSURE)
         return dict(pending[0], state="pending")
 
     def approve(self, request_id, scope):

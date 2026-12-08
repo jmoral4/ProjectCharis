@@ -47,7 +47,7 @@ class Peer:
         self.device, self.reader, self.writer = device, reader, writer
         self.send = Sender(writer)
         self.revision = 0
-        self.pending = None
+        self.pending = self.pending_role = None
         self.future = None
         self.acked = False
         self.allow_chunks = False
@@ -263,7 +263,8 @@ class Mesh:
                     if value["revision"] <= peer.revision:
                         raise ProtocolError("Stale inventory revision")
                     if peer.pending and (peer.runtime != value.get("runtime") or not value["ready"]
-                                         or value["model"] != row["model"]):
+                                         or value["model"] != row["model"]
+                                         or peer.pending_role not in value["roles"]):
                         raise ProtocolError("Placement changed during operation")
                     peer.runtime = value.get("runtime")
                     peer.revision, peer.last_inventory = value["revision"], time.monotonic()
@@ -358,7 +359,7 @@ class Mesh:
                 self.disclosures.check(peer, request, role)
             peer.sent = True
 
-        peer.pending, peer.acked = request["id"], False
+        peer.pending, peer.pending_role, peer.acked = request["id"], role, False
         peer.allow_chunks = role == "answer"
         future = peer.future = asyncio.get_running_loop().create_future()
         try:
@@ -394,7 +395,8 @@ class Mesh:
                     peer.writer.transport.abort()
             else:
                 future.exception()  # A disconnect can fail the future while dispatch is still draining.
-            peer.pending, peer.future, peer.allow_chunks = None, None, False
+            peer.pending = peer.pending_role = peer.future = None
+            peer.allow_chunks = False
             self.disclosures.finish(request["id"])
 
     def cancel(self, device, request_id):

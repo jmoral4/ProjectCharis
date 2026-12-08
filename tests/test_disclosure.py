@@ -3,7 +3,7 @@ import asyncio
 import json
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from charis import windows_contained as cpu
 from charis.core import Core
@@ -32,7 +32,7 @@ class Adapter(cpu.Contained):
     def runtime_digest(self):
         return DIGEST
 
-    def verify_binding(self, expected, cancel):
+    def verify_binding(self, expected, cancel, *, request_id):
         self.checked.set()
         if not self.release.wait(3) or self.reject or expected != DIGEST:
             raise ProviderError("Binding changed")
@@ -117,6 +117,34 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.service.stop.set()
             await service
+
+    async def drop_answer_role(self):
+        await self.relay.send(message("managed_inventory", revision=2, model=cpu.MODEL,
+                                      ready=True, loaded=False, roles=["reviewer"],
+                                      runtime=DIGEST, context_tokens=8192))
+        await test_mesh.until(lambda: self.device not in self.service.mesh.peers)
+
+    async def test_role_withdrawn_before_approval_never_records_grant(self):
+        task, rid, item = await self.start()
+        await self.drop_answer_role()
+        with self.assertRaises(StoreError):
+            self.grants.approve(rid, item["scope"])
+        self.assertIsNone(self.service.core.db.execute(
+            "SELECT 1 FROM disclosures WHERE request_id=?", (rid,)).fetchone())
+        self.assertFalse(self.adapter.checked.is_set())
+        self.assertFalse(self.frames)
+
+    async def test_role_withdrawn_during_verification_invalidates_grant(self):
+        self.adapter.release.clear()
+        task, rid, item = await self.start()
+        self.grants.approve(rid, item["scope"])
+        await test_mesh.until(self.adapter.checked.is_set)
+        await self.drop_answer_role()
+        self.adapter.release.set()
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertEqual(self.grants.preview(rid)["state"], "invalidated")
+        self.assertFalse(self.frames)
+        self.assertFalse(self.adapter.received)
 
     async def test_exact_one_shot_delivery_and_replay(self):
         task, rid, preview = await self.start()
@@ -312,6 +340,27 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_preview_wait_retries_only_the_original_active_attempt(self):
+        from tests.test_validation_safeguards import load
+        runner = load("validate-contained-remote")
+        active = {"active_request_id": "first"}
+        missing = StoreError("No managed disclosure for that attempt")
+        item = {"state": "pending"}
+        with patch.object(runner.time, "sleep"):
+            command = Mock(side_effect=[active, missing, active, item])
+            self.assertEqual(runner.wait_for_disclosure(command, 7), ("first", item))
+            self.assertEqual(command.call_args_list, [
+                call("status", task_id=7), call("disclosure", request_id="first")] * 2)
+            for replacement in ("second", None):
+                command = Mock(side_effect=[active, missing, {"active_request_id": replacement}])
+                with self.assertRaisesRegex(RuntimeError, "ended or changed"):
+                    runner.wait_for_disclosure(command, 7)
+                self.assertEqual(command.call_count, 3)
+            command = Mock(side_effect=[active, StoreError("Core stopped")])
+            with self.assertRaisesRegex(StoreError, "Core stopped"):
+                runner.wait_for_disclosure(command, 7)
+            self.assertEqual(command.call_count, 2)
+
     def test_runner_refuses_extra_material_before_approval(self):
         import runpy
         from pathlib import Path

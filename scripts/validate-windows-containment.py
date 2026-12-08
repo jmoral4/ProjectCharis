@@ -158,7 +158,7 @@ def validate_adapter(args):
                        input="", checkpoint=None)
         pin = endpoint.removeprefix(cpu.PREFIX)
         cancel = threading.Event()
-        adapter.verify_binding(pin, cancel)
+        adapter.verify_binding(pin, cancel, request_id=request["request_id"])
         response = adapter.complete_bound(cpu.encode_request(request), model=cpu.MODEL,
                                           cancel=cancel, on_chunk=chunks.append, expected=pin)
         value = json.loads(response)

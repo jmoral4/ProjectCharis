@@ -350,13 +350,13 @@ class Contained:
         if type(expected) is not str or expected != self.runtime_digest():
             raise ProviderError("Unexpected contained runtime pin")
 
-    def verify_binding(self, expected, cancel):
+    def verify_binding(self, expected, cancel, *, request_id):
         """Prepare without receiving any inference material or starting a worker."""
         self._check_expected(expected, cancel)
         with self.lock:
             if self.active:
                 raise ProviderError("Contained runtime busy")
-            self.active = (None, cancel)
+            self.active = (request_id, cancel)
         try:
             with self.verified(cancel):
                 self._check_expected(expected, cancel)
