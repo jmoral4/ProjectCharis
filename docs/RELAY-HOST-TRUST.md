@@ -53,13 +53,21 @@ fresh inventory and role. Only bundled synthetic work is eligible.
 
 ## Evidence and handoff
 
-The first Windows diagnostic run used a separate test engine under the
-production launcher. The disposable Mac TCP listener accepted two connections,
-26 seconds apart, consistent with Windows' successful before and after controls.
+The first two Windows diagnostic runs used a separate test engine under the
+production launcher. The disposable Mac TCP listener accepted four connections
+across those runs. Each pair was 26 seconds apart with no additional connection
+between controls.
 The listener read and wrote no application data. The accept count alone cannot
 identify a caller. Windows reported an explicit access denial for the worker.
 This measures the launcher's restrictions on the diagnostic process. The
 inference engine and its loaded dependencies still need separate review.
+
+On 8 December 2026 the Mac passed all 26 disclosure tests against the
+`c7f9e30` implementation with the follow-up regression tests included.
+Withdrawing during runtime verification produced no payload frames or
+inference calls. Withdrawing after streaming began preserved the prior
+checkpoint and rejected a valid late answer. These TLS tests use a fixture
+adapter in disposable state.
 
 Exercise the [Core and TLS regressions](../tests/test_disclosure.py) with
 `python3 -m unittest tests.test_disclosure -v`. Reviewers should challenge

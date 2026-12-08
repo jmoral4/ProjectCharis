@@ -121,6 +121,28 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.grants.hosts or self.grants.pins)
         self.assertEqual(self.service.mesh.allowed(self.device)["state"], "approved")
 
+    async def test_withdraw_after_delivery_rejects_late_answer_and_keeps_checkpoint(self):
+        task, first, item = await self.start()
+        self.grants.approve(first, item["scope"])
+        await test_mesh.until(lambda: first not in self.service.jobs)
+        core = self.service.core
+        checkpoint = core.store.task(task)["checkpoint_event_id"]
+        self.assertIsNotNone(checkpoint)
+        rid = self.dispatch("demo_ask", {"task_id": task, "question_index": 0})["request_id"]
+        await test_mesh.until(lambda: rid in self.grants.pending)
+        preview = self.grants.preview(rid)
+        self.grants.approve(rid, preview["scope"])
+        await test_mesh.until(lambda: core._request(rid)["stream_sequence"] > 0)
+        self.dispatch("untrust_host", {"device": self.device})
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertNotIn(self.device, self.service.mesh.peers)
+        self.assertEqual(core._request(rid)["outcome"], "host_trust_removed")
+        self.assertEqual(self.grants.preview(rid)["state"], "consumed")
+        self.assertFalse(core.accept_response(rid, cpu.answer(json.loads(preview["payload"]), b"late")))
+        self.assertEqual(core.store.task(task)["checkpoint_event_id"], checkpoint)
+        self.assertEqual(core.status(task)["state"], "paused")
+        self.assertEqual(len(self.frames), 2)
+
     async def test_expiry_after_grant_commit_still_blocks_bytes(self):
         task, rid, item = await self.start()
         consume = self.grants.consume
@@ -322,6 +344,13 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.frames)
 
     def test_closed_schemas(self):
+        for bad in ({"private": True}, {"runtime": None}, {"fingerprint": "a" * 63}):
+            with self.assertRaises(StoreError):
+                validate_command(dict(v=2, command="trust_host", args={**self.host, **bad}))
+        for command in ("host_status", "untrust_host"):
+            with self.assertRaises(StoreError):
+                validate_command(dict(v=2, command=command, args=self.host))
+        self.assertFalse(self.grants.hosts)
         for field in ("role", "runtime"):
             bad = dict(role="answer", runtime=DIGEST)
             bad[field] = "unknown"
