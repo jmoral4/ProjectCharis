@@ -1,5 +1,8 @@
 # Desktop and concurrent chats
 
+For the native Windows WPF client, see [Windows Desktop](../desktop/windows/README.md).
+The SwiftUI and Unix socket instructions below apply to macOS.
+
 Milestone 2 adds a native SwiftUI macOS client, durable per-chat queues, provisional
 streaming events and one loopback Chat Completions adapter. The Core remains the
 only SQLite owner. Desktop uses the same owner-checked Unix socket as the CLI and

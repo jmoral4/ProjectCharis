@@ -5,6 +5,13 @@ import sqlite3
 import uuid
 
 
+def owner_id():
+    if os.name == "nt":
+        from .windows_security import api, user_sid
+        return user_sid(*api())
+    return str(os.getuid())
+
+
 def migrate_to_v2(connection):
     """Called inside the store's transaction with foreign keys enabled."""
     statements = (
@@ -95,7 +102,7 @@ def migrate_to_v2(connection):
     )
     for statement in statements:
         connection.execute(statement)
-    connection.execute("INSERT INTO sessions (id, owner) SELECT id, ? FROM tasks", (str(os.getuid()),))
+    connection.execute("INSERT INTO sessions (id, owner) SELECT id, ? FROM tasks", (owner_id(),))
     connection.execute("""INSERT INTO tasks_new (id, session_id, objective, state, revision)
                           SELECT id, id, objective, state, revision FROM tasks""")
     connection.execute("""INSERT INTO events_new

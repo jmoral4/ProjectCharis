@@ -13,9 +13,10 @@ from .fixtures import SYNTHETIC_FIXTURES
 
 class ProviderRegistry:
     def __init__(self, state_dir):
+        device_label = "This PC" if os.name == "nt" else "This Mac"
         self.entries = {
             key: {"provider": key, "label": label, "model": "scripted-v1", "device": "local",
-                  "device_label": "This Mac", "capacity": 1, "ready": True, "loaded": True,
+                  "device_label": device_label, "capacity": 1, "ready": True, "loaded": True,
                   "streaming": True, "cancellation": "cooperative", "tools": False,
                   "context_tokens": None, "synthetic_only": False, "reason": None}
             for key, label in (("scripted", "Scripted A"), ("scripted-b", "Scripted B"))
@@ -25,12 +26,18 @@ class ProviderRegistry:
         self.last_inventory = 0.0
         path = state_dir / "providers.json"
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+            if os.name == "nt":
+                from .windows_store import check_file
+                check_file(path)
+                with path.open("rb") as file:
+                    raw = file.read(65537)
+            else:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+                with os.fdopen(fd, "rb") as file:
+                    _check_private(os.fstat(file.fileno()))
+                    raw = file.read(65537)
         except FileNotFoundError:
             return
-        with os.fdopen(fd, "rb") as file:
-            _check_private(os.fstat(file.fileno()))
-            raw = file.read(65537)
         try:
             config = json.loads(raw.decode("utf-8"))
             if len(raw) > 65536 or type(config) is not dict or set(config) - {"endpoint", "model", "api_key"} or not {"endpoint", "model"} <= set(config):
@@ -44,7 +51,7 @@ class ProviderRegistry:
             raise StoreError("Invalid private providers.json configuration.") from None
         self.entries["local-openai"] = {
             "provider": "local-openai", "label": "Local inference", "model": config["model"],
-            "device": "local", "device_label": "This Mac", "capacity": 1, "ready": False,
+            "device": "local", "device_label": device_label, "capacity": 1, "ready": False,
             "loaded": None, "streaming": True, "cancellation": "connection_only", "tools": False,
             "context_tokens": None, "synthetic_only": True, "reason": "inventory_pending",
         }

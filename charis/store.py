@@ -6,14 +6,13 @@ The owner account is trusted; other users must not be able to access the state.
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import fcntl
 import json
 import os
 from pathlib import Path
 import sqlite3
 import stat
 
-from .schema import migrate_to_v2, migrate_to_v3, migrate_to_v4, migrate_to_v5
+from .schema import owner_id, migrate_to_v2, migrate_to_v3, migrate_to_v4, migrate_to_v5
 
 
 SCHEMA_VERSION = 5
@@ -76,30 +75,11 @@ class Store:
             checkout = Path(__file__).resolve().parents[1]
             if (checkout / ".git").exists() and self.path.is_relative_to(checkout):
                 raise StoreError("Keep private state outside the source checkout.")
-            self._old_umask = os.umask(0o077)
-            _make_parents(self.path.parent)
-            try:
-                self.path.mkdir(mode=0o700)
-            except FileExistsError:
-                pass
-            _check_private(self.path.lstat(), directory=True)
-            self._directory_fd = os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-            _check_private(os.fstat(self._directory_fd), directory=True)
-            for name in STATE_FILES:
-                try:
-                    info = os.stat(name, dir_fd=self._directory_fd, follow_symlinks=False)
-                except FileNotFoundError:
-                    continue
-                _check_private(info)
-            self._lock_fd = os.open(
-                "core.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
-                0o600, dir_fd=self._directory_fd,
-            )
-            _check_private(os.fstat(self._lock_fd))
-            try:
-                fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise StoreError("The state directory is in use by another Charis Core or command.") from None
+            if os.name == "nt":
+                from .windows_store import acquire
+                self._lock_fd = acquire(self.path, STATE_FILES)
+            else:
+                self._lock_posix()
             database = self.path / DATABASE
             mode = "rw" if database.exists() else "rwc"
             self.connection = sqlite3.connect(database.as_uri() + "?mode=" + mode, uri=True, isolation_level=None)
@@ -160,6 +140,33 @@ class Store:
         except BaseException:
             self.__exit__(None, None, None)
             raise
+
+    def _lock_posix(self):
+        import fcntl
+        self._old_umask = os.umask(0o077)
+        _make_parents(self.path.parent)
+        try:
+            self.path.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        _check_private(self.path.lstat(), directory=True)
+        self._directory_fd = os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        _check_private(os.fstat(self._directory_fd), directory=True)
+        for name in STATE_FILES:
+            try:
+                info = os.stat(name, dir_fd=self._directory_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            _check_private(info)
+        self._lock_fd = os.open(
+            "core.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600, dir_fd=self._directory_fd,
+        )
+        _check_private(os.fstat(self._lock_fd))
+        try:
+            fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise StoreError("The state directory is in use by another Charis Core or command.") from None
 
     def __exit__(self, exc_type, exc, traceback):
         try:
@@ -234,7 +241,7 @@ class Store:
             self.check_capacity()
             session_id = self.connection.execute(
                 "INSERT INTO sessions (owner, history_cursor, title, mode, fixture_id) VALUES (?, 0, ?, ?, ?)",
-                (str(os.getuid()), objective.strip().splitlines()[0][:80], mode, fixture_id),
+                (owner_id(), objective.strip().splitlines()[0][:80], mode, fixture_id),
             ).lastrowid
             task_id = self.connection.execute(
                 "INSERT INTO tasks (session_id, objective, state, revision) VALUES (?, ?, 'ready', 1)",
