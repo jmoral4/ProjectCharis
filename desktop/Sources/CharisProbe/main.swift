@@ -7,6 +7,23 @@ struct ProbeMain {
         guard let index = CommandLine.arguments.firstIndex(of: "--state-dir"), CommandLine.arguments.indices.contains(index + 1) else { throw CoreError("Pass --state-dir.") }
         let path = CommandLine.arguments[index + 1]
         let client = CoreClient(stateDirectory: path)
+        if CommandLine.arguments.contains("--exercise-replacement") {
+            let original = try await client.call("ping")
+            FileHandle.standardOutput.write(Data("ready\n".utf8))
+            guard readLine() == "replaced" else { throw CoreError("Missing replacement signal") }
+            do {
+                _ = try await client.call("new", ["objective": .string("STALE_WORKSPACE_CANARY")])
+                throw CoreError("A stale draft crossed into a replacement Core.")
+            } catch let error as CoreError where error.message == CoreClient.peerChanged {
+                let next = try await client.call("ping")
+                guard next["store_id"] != original["store_id"],
+                      try await client.call("status") == .array([]) else {
+                    throw CoreError("Replacement Core received unexpected work.")
+                }
+                print("replacement denied")
+                return
+            }
+        }
         if !CommandLine.arguments.contains("--exercise") {
             let result = try await client.call("ping")
             print(String(data: try JSONEncoder().encode(result), encoding: .utf8)!)

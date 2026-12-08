@@ -12,9 +12,10 @@ import unittest
 
 from charis.ipc import PROTOCOL_VERSION, MAX_COMMAND_BYTES, MAX_RESPONSE_BYTES, encode, frame, receive, socket_path
 
-from tests.service_helpers import CoreProcess, ROOT, cli
+from tests.service_helpers import CoreProcess, ROOT, cli, requires_owner_socket
 
 
+@requires_owner_socket
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -137,8 +138,9 @@ class ServiceTests(unittest.TestCase):
 
     def test_immediate_admission_failure_is_nonzero_even_when_detached(self):
         self.ok("new", text="x" * 40000)
+        self.assertEqual(self.ok("run", "1")["state"], "waiting")
         for flags in ((), ("--detach",)):
-            result = cli(self.state, "run", "1", *flags)
+            result = cli(self.state, "ask", "1", *flags, text="y" * 40000)
             self.assertNotEqual(result.returncode, 0)
             admission = json.loads(result.stdout)
             self.assertEqual(admission["admission"], "failed")
@@ -146,8 +148,8 @@ class ServiceTests(unittest.TestCase):
             self.assertIsNone(admission["request_id"])
             self.assertIn(str(admission["queue_id"]), result.stderr)
         saved = self.ok("show", "1")
-        self.assertEqual(saved["requests"], [])
-        self.assertEqual(saved["turns"], [])
+        self.assertEqual(len(saved["requests"]), 1)
+        self.assertEqual(len(saved["turns"]), 1)
 
     def test_event_cursor_reconnect_has_no_duplicates_or_other_session(self):
         self.ok("new", text="First session")

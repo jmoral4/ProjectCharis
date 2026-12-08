@@ -9,10 +9,11 @@ import unittest
 from charis.provider import OutputLimitExceeded
 from charis.providers import ProviderRegistry
 from charis.service import prepare_socket
-from tests.service_helpers import ROOT
+from tests.service_helpers import ROOT, requires_owner_socket
 from tests import test_mesh as mesh_helpers
 
 
+@requires_owner_socket
 class RemoteValidationTests(unittest.IsolatedAsyncioTestCase):
     paired = mesh_helpers.MeshTests.paired
     start_relay = mesh_helpers.MeshTests.start_relay

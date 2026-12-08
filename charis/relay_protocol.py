@@ -1,11 +1,15 @@
-"""Relay protocol 3: readiness is distinct from resident model weights."""
+"""Relay protocol 4: authenticated inventory names the adapter's work roles."""
 import asyncio
+import ipaddress
 import re
 import struct
 from .wire import ProtocolError, encode, decode, frame
 
-VERSION = 3
+VERSION = 4
+WORK_ROLES = ("answer", "main", "reviewer")  # main includes post-review synthesis
 MAX_FRAME = 512 * 1024  # Escaped 64 KiB inference envelope plus transport metadata.
+MAX_JOIN_FRAME = 16 * 1024  # PEM CSR, bounded label and invitation.
+MAX_HELLO_FRAME = 256
 HEARTBEAT_SECONDS = 5
 STALE_SECONDS = 20
 
@@ -14,14 +18,41 @@ def message(kind, **fields):
     return {"v": VERSION, "kind": kind, **fields}
 
 
+def bind_address(host):
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        raise ProtocolError("Enter a local IP address.") from None
+    effective = getattr(address, "ipv4_mapped", None) or address
+    if effective.is_unspecified or effective.is_multicast or str(effective) == "255.255.255.255":
+        raise ProtocolError("Choose one local interface, not a wildcard, broadcast or multicast address.")
+    return str(address)
+
+
+def peer_certificate(writer):
+    tls = writer.get_extra_info("ssl_object")
+    if tls is None:
+        raise ProtocolError("Missing Relay TLS transport")
+    return tls.getpeercert(binary_form=True)
+
+
+def envelope_role(payload):
+    if "work" not in payload:
+        return "answer"
+    work = payload["work"]
+    if type(work) is not dict or work.get("role") not in ("main", "reviewer"):
+        raise ProtocolError("Invalid structured work role")
+    return work["role"]
+
+
 def validate(value):
     shapes = {
         "join": {"token", "label", "csr"}, "joined": {"device", "certificate", "ca", "fingerprint"},
         "hello": {"device"}, "welcome": {"device"},
-        "inventory": {"revision", "model", "loaded", "ready", "context_tokens"},
+        "inventory": {"revision", "model", "loaded", "ready", "context_tokens", "roles"},
         "dispatch": {"request_id", "model", "payload", "timeout"},
         "ack": {"request_id"}, "chunk": {"request_id", "sequence", "text"},
-        "result": {"request_id", "payload"}, "cancel": {"request_id"},
+        "result": {"request_id", "payload"},
         "error": {"request_id", "reason"}, "ping": set(), "pong": set(),
     }
     if (type(value) is not dict or type(value.get("v")) is not int or value["v"] != VERSION
@@ -48,18 +79,24 @@ def validate(value):
     for field in ("loaded", "ready"):
         if field in value and type(value[field]) is not bool:
             raise ProtocolError("Invalid provider readiness")
+    if "roles" in value:
+        roles = value["roles"]
+        if (type(roles) is not list or not 1 <= len(roles) <= len(WORK_ROLES)
+                or any(type(role) is not str or role not in WORK_ROLES for role in roles)
+                or len(set(roles)) != len(roles)):
+            raise ProtocolError("Invalid Relay work roles")
     if "context_tokens" in value and value["context_tokens"] is not None:
         if type(value["context_tokens"]) is not int or not 0 < value["context_tokens"] <= 2**31:
             raise ProtocolError("Invalid context limit")
-    if "reason" in value and value["reason"] not in ("busy", "model_unavailable", "provider_failed", "output_limit", "uncertain", "cancelled"):
+    if "reason" in value and value["reason"] not in ("busy", "model_unavailable", "unsupported_role", "provider_failed", "output_limit", "uncertain", "cancelled"):
         raise ProtocolError("Invalid Relay outcome")
     return value
 
 
-async def read(reader, timeout=STALE_SECONDS):
+async def read(reader, timeout=STALE_SECONDS, *, limit=MAX_FRAME):
     async def receive():
         size = struct.unpack("!I", await reader.readexactly(4))[0]
-        if not 0 < size <= MAX_FRAME:
+        if not 0 < size <= limit:
             raise ProtocolError("Relay frame exceeds limit")
         return validate(decode(await reader.readexactly(size)))
     return await asyncio.wait_for(receive(), timeout)
@@ -68,3 +105,16 @@ async def read(reader, timeout=STALE_SECONDS):
 async def send(writer, value):
     writer.write(frame(encode(validate(value), MAX_FRAME)))
     await asyncio.wait_for(writer.drain(), 3)
+
+
+class Sender:
+    """Keep complete write/drain operations ordered on a shared TLS stream."""
+    def __init__(self, writer):
+        self.writer = writer
+        self.lock = asyncio.Lock()
+
+    async def __call__(self, value, *, cancel=None):
+        async with self.lock:
+            if cancel is not None and cancel.is_set():
+                raise ProtocolError("Relay attempt is no longer active")
+            await send(self.writer, value)

@@ -34,6 +34,7 @@ def main():
         with path.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
     metadata = {"v": 1, "command": command, "source_sha256": digest(source),
+                "instruction_header_sha256": digest(source.with_name("instruction.h")),
                 "executable_sha256": digest(output),
                 "headers": {p.name: digest(p) for p in sorted(headers.glob("*.h"))}}
     output.with_suffix(".build.json").write_text(json.dumps(metadata, indent=2) + "\n")

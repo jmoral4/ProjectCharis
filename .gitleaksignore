@@ -1,0 +1,4 @@
+# Audited synthetic Mesh fixture vault UUIDs, not keys or tokens. These two
+# immutable checkpoint lines contained only vault references and public cert data.
+b95f320265df2e3b789fb20054331a21870350ff47dfa7f6d6105ab4949b6211:.role-check-d9218549f4e946b9bc3e8db5e5756571/charis-mesh-qdief14g/core/mesh.json:generic-api-key:1
+e56406dbb49f0b1779d4e7af2301336e317b4e4078217818136408935c7ddc55:.role-check-d9218549f4e946b9bc3e8db5e5756571/charis-mesh-cb1f8dy6/core/mesh.json:generic-api-key:1

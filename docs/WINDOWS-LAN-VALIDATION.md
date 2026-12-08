@@ -67,7 +67,7 @@ ID-only attempt journal; it removed its pairing configuration and transfer key.
 | Skip before fix | [Original skip](evidence/2026-12-08-windows-lan/skip.json): child 6 cancelled and parent 5 reported `review_status=skipped`. Windows capacity returned only after about 95 seconds; the original runner did not yet assert reconnect latency. |
 | Skip after fix | [Fixed skip](evidence/2026-12-08-windows-lan/skip-fixed.json): child 10 cancelled, parent 9 reported skipped review, and remote capacity returned in **5.047 seconds**, including Relay's five-second reconnect delay. No cancelled-child replay occurred. |
 | Full review after fix | [Final review](evidence/2026-12-08-windows-lan/review-fixed.json): parent 11 proposed delegation; child 12 completed on Windows; one parent continuation cited it and reported completed review. Exactly three calls were charged, leaving nine. |
-| In-flight revocation | [Revocation](evidence/2026-12-08-windows-lan/revoke.json): task 13 paused with an invalidated `device_revoked` attempt, no accepted answer, and no reconnect after the next reconnect interval. |
+| In-flight revocation | [Revocation](evidence/2026-12-08-windows-lan/revoke.json): task 13 paused with an invalidated `device_revoked` attempt and no accepted answer. The device was disconnected at the next check; a rejected handshake was not observed. |
 
 Two additional failures are retained. The [first recovery preflight](evidence/2026-12-08-windows-lan/recovery.json)
 incorrectly required an online reviewer even though its result was already saved;

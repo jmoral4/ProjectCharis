@@ -12,14 +12,18 @@ public partial class MainWindow : Window
 {
     private record Row(long Id, string Title, string Detail);
     private record Placement(string Key, string Name, string Model, bool Demo, bool Ready,
-        string Device, string DeviceLabel, bool? Loaded, string? Reason)
+        string Device, string DeviceLabel, bool? Loaded, string? Reason, bool Answer, bool Main, bool Reviewer)
     {
-        public string Description => $"{Name}  ·  {Model}  ·  {DeviceLabel}";
+        public string Description => DisplayText.Visible($"{Name}  ·  {Model}  ·  {DeviceLabel}  ·  {Roles}");
+        private string Roles => !Answer && !Main && !Reviewer ? "Roles unknown" :
+            string.Join(", ", new[] { Answer ? "answer" : null, Main ? "structured main" : null, Reviewer ? "reviewer" : null }.OfType<string>());
     }
+    private List<Placement> inventory = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly Dictionary<long, string> drafts = new();
     private readonly SemaphoreSlim gate = new(1);
-    private readonly List<JsonNode> history = new();
+    private TranscriptHistory history = new();
+    private bool partialDisplayed;
     private CoreClient core = null!;
     private JsonNode? current, detail;
     private bool bundled;
@@ -28,6 +32,9 @@ public partial class MainWindow : Window
     private bool updating, busy, closed, offline;
     private string? rendered;
     private Placement? Choice => Provider.SelectedItem as Placement;
+    private bool CanPlaceMain(Placement p) =>
+        (id == 0 || !p.Demo || current?["mode"]?.ToString() == "synthetic") &&
+        (current?["parent_task_id"] != null ? p.Reviewer : detail?["review"]?["settings"] != null ? p.Main : p.Answer);
     private string State => current?["state"]?.ToString() ?? "new";
 
     public MainWindow()
@@ -76,7 +83,7 @@ public partial class MainWindow : Window
         timer.Stop();
         offline = true;
         Connection.Text = "Core disconnected";
-        Error.Text = ex.Message;
+        Error.Text = DisplayText.Visible(ex.Message, multiline: true);
         Send.IsEnabled = Cancel.IsEnabled = NewChat.IsEnabled = Chats.IsEnabled = false;
         Prompt.IsReadOnly = true;
         if (!IsVisible) Close();
@@ -94,7 +101,7 @@ public partial class MainWindow : Window
         try
         {
             try { await action(); }
-            catch (InvalidOperationException ex) { Error.Text = ex.Message; }
+            catch (InvalidOperationException ex) { Error.Text = DisplayText.Visible(ex.Message, multiline: true); }
             await Refresh();
         }
         catch (Exception ex) { Disconnect(ex); }
@@ -114,11 +121,26 @@ public partial class MainWindow : Window
     private void Select(long next)
     {
         drafts[id] = Prompt.Text;
+        DisplaySelection(next, drafts.GetValueOrDefault(next, ""));
+    }
+
+    private void ResetWorkspace()
+    {
+        drafts.Clear();
+        // Also discard WPF's undo history; old text must not be recoverable in the new workspace.
+        Prompt.IsUndoEnabled = false;
+        try { DisplaySelection(0, ""); }
+        finally { Prompt.IsUndoEnabled = true; }
+    }
+
+    private void DisplaySelection(long next, string draft)
+    {
         id = next;
-        Prompt.Text = drafts.GetValueOrDefault(id, "");
+        Prompt.Text = draft;
         current = detail = null;
         bundled = false;
-        history.Clear();
+        history = new();
+        partialDisplayed = false;
         Messages.Children.Clear();
         Examples.ItemsSource = null;
         rendered = null;
@@ -130,33 +152,38 @@ public partial class MainWindow : Window
     {
         var chats = (await core.Call("status")).AsArray().OfType<JsonObject>()
             .Reverse().ToList();
-        var rows = chats.Where(c => c["parent_task_id"] == null).Select(c => new Row((long)c["id"]!, (string)c["title"]!,
-            $"{c["state"]}  ·  {c["provider"]}")).ToList();
+        var rows = chats.Where(c => c["parent_task_id"] == null).Select(c => new Row((long)c["id"]!, DisplayText.Visible((string)c["title"]!),
+            DisplayText.Visible($"{c["state"]}  ·  {c["provider"]}"))).ToList();
         current = chats.Find(c => (long)c["id"]! == id);
-        var options = (await core.Call("inventory")).AsArray().OfType<JsonObject>()
+        detail = current == null ? null : await core.Call("chat", new { task_id = id });
+        static bool Supports(JsonObject p, string role) =>
+            p["roles"] is JsonArray roles && roles.Any(r => (string?)r == role);
+        inventory = (await core.Call("inventory")).AsArray().OfType<JsonObject>()
             .Select(p => new Placement((string)p["provider"]!, (string)p["label"]! +
-                ((bool)p["ready"]! ? "" : " (offline)"), (string)p["model"]!,
+                ((bool)p["ready"]! ? "" : " (unavailable)"), (string)p["model"]!,
                 (bool)p["synthetic_only"]!, (bool)p["ready"]!, (string)p["device"]!,
-                (string)p["device_label"]!, (bool?)p["loaded"], (string?)p["reason"])).ToList();
+                (string)p["device_label"]!, (bool?)p["loaded"], (string?)p["reason"],
+                Supports(p, "answer"), Supports(p, "main"), Supports(p, "reviewer"))).ToList();
         updating = true;
         try
         {
             if (!rows.SequenceEqual(Chats.Items.Cast<Row>())) Chats.ItemsSource = rows;
             Chats.SelectedItem = rows.Find(r => r.Id == id);
             string key = current?["provider"]?.ToString() ?? Choice?.Key ?? "scripted";
+            var options = inventory.Where(p => CanPlaceMain(p) || p.Key == current?["provider"]?.ToString()).ToList();
             if (!options.SequenceEqual(Provider.Items.Cast<Placement>())) Provider.ItemsSource = options;
-            Provider.SelectedItem = options.Find(p => p.Key == key);
+            Provider.SelectedItem = options.Find(p => p.Key == key &&
+                (current == null || p.Model == (string?)current["model"] && p.Device == (string?)current["device"]));
         }
         finally { updating = false; }
         Connection.Text = "●  Local Core connected";
-        Heading.Text = current?["title"]?.ToString() ?? "New chat";
-        if (current != null)
+        Heading.Text = DisplayText.Visible(current?["title"]?.ToString() ?? "New chat");
+        if (current != null && detail != null)
         {
-            detail = await core.Call("chat", new { task_id = id });
             if (current["parent_task_id"] == null && current["mode"]!.ToString() == "synthetic" && Examples.ItemsSource == null)
             {
                 var fixture = fixtures.First(f => f!["id"]!.ToString() == detail["session"]!["fixture_id"]!.ToString());
-                Examples.ItemsSource = fixture!["questions"]!.AsArray().Select(q => q!.ToString()).ToList();
+                Examples.ItemsSource = fixture!["questions"]!.AsArray().Select(q => DisplayText.Visible(q!.ToString())).ToList();
                 Examples.SelectedIndex = 0;
             }
             await ReadHistory(current);
@@ -175,7 +202,7 @@ public partial class MainWindow : Window
         CreateDemo.IsEnabled = !busy && Choice != null;
         if (demo && id == 0 && Examples.ItemsSource == null)
         {
-            Examples.ItemsSource = fixtures.Select(f => f!["title"]!.ToString()).ToList();
+            Examples.ItemsSource = fixtures.Select(f => DisplayText.Visible(f!["title"]!.ToString())).ToList();
             Examples.SelectedIndex = 0;
         }
         Examples.Visibility = demo ? Visibility.Visible : Visibility.Collapsed;
@@ -183,67 +210,45 @@ public partial class MainWindow : Window
         Examples.IsEnabled = !busy;
         Provider.IsEnabled = !busy && !child && (id == 0 || (State is "ready" or "waiting" or "paused" && (int?)current?["queued_count"] == 0));
         Prompt.IsReadOnly = busy || State is "cancelled" or "completed" or "paused" or "ready";
-        Send.IsEnabled = !busy && !child && Choice?.Ready == true && State is "new" or "waiting" or "running" or "queued" or "ready" or "paused" or "blocked";
+        Send.IsEnabled = !busy && !child && Choice is { Ready: true } choice && CanPlaceMain(choice) && State is "new" or "waiting" or "running" or "queued" or "ready" or "paused" or "blocked";
         Send.Content = State switch { "ready" => "Run", "paused" => Exhausted ? "New turn" : "Retry", "running" or "queued" or "blocked" => "Queue", _ => "Send   ↑" };
         Cancel.Visibility = !child && State is not ("new" or "cancelled" or "completed") ? Visibility.Visible : Visibility.Collapsed;
-        Subtitle.Text = id == 0 ? (demo ? $"{Choice?.Model}  ·  Bundled prompts only" : "Local scripted session")
-            : $"{current?["model"]}  ·  {State}  ·  {current?["queued_count"]} queued";
+        bool simulated = Choice?.Key is "scripted" or "scripted-b";
+        Subtitle.Text = DisplayText.Visible(id == 0 ? (demo ? $"{Choice?.Model}  ·  Bundled prompts only" : Choice?.Name ?? "Select a model")
+            : $"{current?["model"]}  ·  {State}  ·  {current?["queued_count"]} queued");
         Hint.Text = child ? "Reviewer transcript  ·  Manage this review from the parent chat." :
-            Choice?.Ready == false ? $"Unavailable  ·  {Choice.Reason}" :
+            Choice?.Ready == false ? DisplayText.Visible($"Unavailable  ·  {Choice.Reason}") :
+            Choice is Placement selected && !CanPlaceMain(selected) ? "This placement does not advertise the required role. Choose a compatible model." :
             Choice?.Demo == true ? $"Examples only  ·  Loaded: {Choice.Loaded?.ToString() ?? "unknown"}  ·  Cancelling may leave the model computing." :
             demo ? "Set up first to configure a reviewer before running the example." :
             "Enter to send   ·   Shift + Enter for a new line";
         Welcome.Visibility = id == 0 ? Visibility.Visible : Visibility.Collapsed;
         Mode.Visibility = Choice?.Demo == true ? Visibility.Collapsed : Visibility.Visible;
         Mode.Content = demo ? "Return to typed chat" : "Try bundled examples";
-        Intro.Text = Choice?.Demo == true ? $"Run a bundled example on {Choice.DeviceLabel} with {Choice.Model}." :
+        Intro.Text = Choice?.Demo == true ? DisplayText.Visible($"Run a bundled example on {Choice.DeviceLabel} with {Choice.Model}.") :
             demo ? "Choose Delegated cache review and Set up first to try a reviewer." :
-            "Scripted chats simulate replies locally. No model is called.";
+            simulated ? "Scripted chats simulate replies locally. No model is called." : "Choose a model and device to start a conversation.";
     }
 
     private async Task ReadHistory(JsonNode chat)
     {
         long session = (long)chat["session_id"]!;
-        while (history.Count < (long)chat["history_cursor"]!)
+        var additions = new List<TranscriptHistory.Line>();
+        long target = (long)chat["history_cursor"]!;
+        for (int pageIndex = 0; pageIndex < 100 && history.Cursor < target; pageIndex++)
         {
-            var page = await core.Call("events", new { task_id = id, after = history.Count, limit = 20 });
-            if ((long)page["session_id"]! != session || page["events"]!.AsArray().Count == 0)
-                throw new IOException("Unexpected Core history page.");
-            foreach (var e in page["events"]!.AsArray().OfType<JsonObject>())
-            {
-                if ((long)e["task_id"]! != id || (long)e["session_id"]! != session ||
-                    (long)e["sequence"]! != history.Count + 1) throw new IOException("Chat history is inconsistent.");
-                history.Add(e);
-            }
-            if ((long)page["cursor"]! != history.Count) throw new IOException("Invalid chat cursor.");
+            var page = await core.Call("events", new { task_id = id, after = history.Cursor, limit = 20 });
+            additions.AddRange(history.Append(page, id, session));
         }
-        string stamp = $"{history.Count}/{State}/{chat["active_request_id"]}";
+        string stamp = $"{history.Cursor}/{State}/{chat["active_request_id"]}";
         if (rendered == stamp) return;
         bool follow = rendered == null || Scroll.ScrollableHeight - Scroll.VerticalOffset < 40;
         rendered = stamp;
-        Messages.Children.Clear();
-        string? active = chat["active_request_id"]?.ToString();
-        var placement = new Dictionary<string, string>();
-        var partial = new System.Text.StringBuilder();
-        foreach (var e in history)
-        {
-            var body = JsonNode.Parse(e["content"]!.ToString())!;
-            string? request = e["request_id"]?.ToString();
-            switch (e["kind"]!.ToString())
-            {
-                case "dispatched" when request != null:
-                    placement[request] = $"{body["model"]}  ·  {body["device"]}";
-                    break;
-                case "turn_started": AddLine("You", body["input"]!.ToString()); break;
-                case "answered":
-                    AddLine("Charis  ·  " + placement.GetValueOrDefault(request ?? "", "Core"), body["text"]!.ToString());
-                    if (request == active) partial.Clear();
-                    break;
-                case "paused": AddLine("Paused", body["reason"]!.ToString()); break;
-                case "stream" when active != null && active == request: partial.Append(body["text"]); break;
-            }
-        }
-        if (partial.Length > 0) AddLine("Charis  ·  streaming", partial.ToString());
+        if (partialDisplayed) Messages.Children.RemoveRange(Messages.Children.Count - 2, 2);
+        foreach (var line in additions) AddLine(line.Role, line.Text);
+        var partial = history.Provisional(State == "running" ? (string?)chat["active_request_id"] : null);
+        partialDisplayed = partial != null;
+        if (partial != null) AddLine("Charis  ·  streaming", partial);
         if (follow) Scroll.ScrollToEnd();
     }
 

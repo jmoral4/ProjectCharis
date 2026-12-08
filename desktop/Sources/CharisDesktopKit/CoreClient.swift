@@ -45,14 +45,29 @@ public protocol CoreTransport: Sendable {
 }
 
 public actor CoreClient: CoreTransport {
+    package static let peerChanged = "Core changed between requests. Reconnect before retrying."
+    private var pingedPeer: Data?
     public let stateDirectory: String
     public init(stateDirectory: String) { self.stateDirectory = stateDirectory }
 
+    package static func stateDirectorySpelling(_ path: String) throws -> String {
+        let bytes = path.utf8
+        let components = bytes.split(separator: UInt8(ascii: "/"))
+        guard !bytes.contains(0), let leaf = components.last,
+              !components.contains(where: { $0.elementsEqual(".".utf8) || $0.elementsEqual("..".utf8) }) else {
+            throw CoreError("Choose a named state folder without '.' or '..' path components.")
+        }
+        // A trailing separator makes even lstat follow a directory link. Keep the actual leaf last.
+        return String(decoding: bytes[..<leaf.endIndex], as: UTF8.self)
+    }
+
     public func call(_ command: String, _ args: [String: JSONValue] = [:]) async throws -> JSONValue {
         try Task.checkCancellation()
-        let supplied = URL(fileURLWithPath: NSString(string: stateDirectory).expandingTildeInPath)
-        let state = supplied.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(supplied.lastPathComponent)
-        let path = state.appendingPathComponent("core.sock").path
+        let spelling = try Self.stateDirectorySpelling(stateDirectory)
+        let supplied = URL(fileURLWithPath: (spelling as NSString).expandingTildeInPath, isDirectory: false)
+        let state = supplied.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(supplied.lastPathComponent, isDirectory: false)
+        let path = state.appendingPathComponent("core.sock", isDirectory: false).path
         try checkPath(state.path, kind: mode_t(S_IFDIR), mode: 0o700)
         try checkPath(path, kind: mode_t(S_IFSOCK), mode: 0o600)
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
@@ -75,6 +90,18 @@ public actor CoreClient: CoreTransport {
         guard connected == 0 else { throw CoreError("Core is not connected. Start Core for this state folder, then reconnect.") }
         var uid: uid_t = 0, gid: gid_t = 0
         guard getpeereid(fd, &uid, &gid) == 0, uid == getuid() else { throw CoreError("The Core connection does not belong to your account.") }
+        // Every call opens a new socket. Another Core under this same account
+        // could have replaced the previous listener since the last refresh.
+        // Compare the kernel audit token (including PID generation) on the
+        // connected descriptor before writing even the frame header.
+        var token = audit_token_t()
+        var tokenSize = socklen_t(MemoryLayout<audit_token_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenSize) == 0,
+              tokenSize == MemoryLayout<audit_token_t>.size else {
+            throw CoreError("Cannot verify the Core process identity.")
+        }
+        let peer = withUnsafeBytes(of: &token) { Data($0) }
+        guard command == "ping" || peer == pingedPeer else { throw CoreError(Self.peerChanged) }
         let raw = try JSONEncoder().encode(JSONValue.object(["v": .int(2), "command": .string(command), "args": .object(args)]))
         guard raw.count <= 512 * 1024 else { throw CoreError("This command is too large.") }
         var size = UInt32(raw.count).bigEndian
@@ -86,13 +113,27 @@ public actor CoreClient: CoreTransport {
         let result = try JSONDecoder().decode(JSONValue.self, from: read(fd, Int(length)))
         guard result["v"] == .int(2), case .bool(let ok) = result["ok"] else { throw CoreError("Incompatible Core response. Restart Core and update clients.") }
         guard ok else { throw CoreError(result["error"].string ?? "Core could not handle that command.") }
+        if command == "ping" {
+            guard let identity = result["result"]["store_id"].string, !identity.isEmpty else {
+                throw CoreError("Core did not return a store identity.")
+            }
+            pingedPeer = peer
+        }
         return result["result"]
     }
 
     private func checkPath(_ path: String, kind: mode_t, mode: mode_t) throws {
         var info = stat()
-        guard lstat(path, &info) == 0 else { throw CoreError("Core is not connected. Start Core for this state folder.") }
+        guard let security = filesec_init() else { throw CoreError("Cannot verify the Core state permissions.") }
+        defer { filesec_free(security) }
+        // Read permissions and ACL presence for the same object without following a final link.
+        guard lstatx_np(path, &info, security) == 0 else { throw CoreError("Cannot verify the state folder or socket. Check that Core is running.") }
+        var hasACL: Int32 = 0
+        guard filesec_query_property(security, FILESEC_ACL, &hasACL) == 0, hasACL == 0 else {
+            throw CoreError("The state folder and socket must not have a macOS extended ACL.")
+        }
         guard info.st_uid == getuid(), info.st_mode & mode_t(S_IFMT) == kind,
+              kind != mode_t(S_IFSOCK) || info.st_nlink == 1,
               info.st_mode & 0o7777 == mode else { throw CoreError("The state folder or socket has unsafe ownership or permissions.") }
     }
     private func write(_ fd: Int32, _ data: Data) throws {

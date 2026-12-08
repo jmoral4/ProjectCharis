@@ -1,20 +1,32 @@
 # Containment and private-workload readiness
 
-**8 December 2026 — private workloads remain disabled.** The remaining blocker
-is trusted Core integration and owner disclosure authorization. A passed report,
-paired device or `ready=true` inventory cannot grant private access.
+**8 December 2026 — private workloads remain disabled.** The table summarizes
+revision-specific synthetic checks. These reports cannot attest a live runtime.
+Trusted Core integration and owner disclosure authorization remain necessary.
+A passed report, paired device or `ready=true` inventory cannot grant private access.
 
 | Path | Verified | Private use |
 | --- | --- | --- |
-| macOS native CPU engine | Deny-by-default sandbox, private pipes, Keychain/file/network/descendant denials, bounded IO, real inference and lifecycle cleanup | Experimental launcher; no Core provider registered |
-| Windows managed CPU Relay | Capability-free AppContainer, one-process job, staged-runtime digest checks and write/delete locks, pipe-only EOS-aware engine, actual Mac–Windows routing | Bundled synthetic sessions only |
+| macOS native CPU engine | [16 native controls](evidence/2026-12-08-containment/macos-security-review.json) at `236b2b9`, including terminal isolation, CPU inference and owner-death cleanup. | Experimental preflight hashes, not immutable runtime binding; no Core provider registered |
+| Windows managed CPU Relay | Historical build demonstrated model inference and Mac–Windows routing. The revised launcher's native fixture covers profile ACLs, job limits, the full-size pipe frame, cancellation and parent death; it does not revalidate model output or denial evidence. | Bundled synthetic sessions only |
 | Existing loopback HTTP | Existing synthetic adapter and transport tests | Containment unverified |
 | GPU engines and RTX laptop | Not exercised here | Unverified |
 
 Details: [Mac reproduction](MACOS-CONTAINMENT.md),
 [Windows adapter and reproduction](WINDOWS-CONTAINMENT.md).
 
-## Actual Mac–Windows exercise
+## Mac security review candidate
+
+On macOS 27.2 arm64 the published `bcfaf43` failed four native tests before
+workers could start. The combined `236b2b9` revision passed 245 of 269 Python
+tests with 23 Windows checks and one scanner check skipped. The scanner
+control passed separately with Gitleaks configured. Native
+Desktop checks, all five Core integration scenarios including workspace
+replacement, and local ad hoc signature verification passed. The synthetic
+worker used a separately built CPU-only runtime. The non-loopback test
+listener was on this Mac. See [reproduction and limits](MACOS-CONTAINMENT.md).
+
+## Historical Mac–Windows exercise
 
 The owner approved a disposable pairing test. Its one-use invitation was
 encrypted to the Windows test key and served only to that host. Both sides used
@@ -30,7 +42,10 @@ All six [LAN checks](evidence/2026-12-08-containment/windows-lan.json) passed:
 - A real remote reviewer found the missing cache-expiry check and cited its
   supplied excerpt. The parent in this phase was scripted. No raw operation JSON
   appeared in provisional transcript chunks.
-- Revocation during generation invalidated the attempt and denied reconnects.
+- Revocation during generation invalidated the attempt. The runner saw the
+  device disconnected immediately afterward. It did not observe a subsequent
+  handshake attempt or establish reconnect denial on this LAN run. The separate
+  offline Mesh revocation test explicitly retries the revoked fixture identity.
 
 Windows confirmed eight unique terminal attempt IDs across the original and
 fixed runs. Temporary Relay/Core identities, OS credentials, profiles, staged
@@ -42,8 +57,11 @@ Final verification ran 161 Python tests with native macOS checks enabled:
 The Windows agent separately passed 24 focused adapter tests and 13 containment
 probes. Desktop passed eight native checks plus Core integration (reconnect,
 concurrent streams and scoped cancellation). The Mac full containment run
-passed 15 probes; the final guardian also has setup-failure and high-descriptor
-regressions. Secret-scanning hooks run on the commits and push.
+recorded 15 passing probe entries. The descriptor controls changed as expected,
+but the owner-terminal value was zero before, during and after confinement:
+terminal isolation was **unverified**, not a demonstrated denial. The final
+guardian also has setup-failure and high-descriptor regressions. These are
+historical results, not native evidence for the current checkout.
 
 ## Failures fixed during validation
 
@@ -61,8 +79,10 @@ peer transports/tasks before awaiting server closure. A live-peer test covers
 this. The old disposable Core needed termination to replace its code; the
 updated Core shut down normally.
 
-Relay protocol **3** separates readiness from resident weights. Upgrade Core and
-Relay together; older Relay versions fail closed. Owner IPC remains version 2.
+The exercise above used Relay protocol 3, which separated readiness from
+resident weights. Current deployments require **Relay protocol 4**, with
+explicit adapter work roles; upgrade Core and Relay together. Older Relay
+versions fail closed. Owner IPC remains version 2.
 The managed CPU worker reports `ready=true`, `loaded=false` when available for a
 new process. Core derives private eligibility from host-owned adapter policy,
 not writable inventory flags or remote assertions.

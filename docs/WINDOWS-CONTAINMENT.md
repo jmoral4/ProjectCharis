@@ -5,16 +5,15 @@
 **Synthetic only.** The default Windows Relay uses the separately managed
 loopback provider. No private dispatch path consumes this report.
 Pairing, successful inference, or copying the JSON cannot grant access.
-The original CLI experiment below uses a fixed prompt. The separate
-[protocol 3 CPU adapter](#protocol-3-cpu-adapter) accepts bounded synthetic
+The original CLI experiment used a fixed prompt. The current
+[managed CPU adapter](#managed-cpu-adapter) accepts bounded synthetic
 tasks and reviewer requests from a paired Core.
 
-## Reproduce on Windows x64
+## Windows x64 prerequisites
 
 Use Python 3.11+, an x64 Visual Studio developer command prompt (MSVC and
-Windows SDK), an authorized idle machine, and a controlled second LAN host
-accepting connections from this machine for the entire run. No external
-service or firewall changes are needed. Keep the local build directory
+Windows SDK) and an authorized idle machine. No listener, external
+service or firewall change is needed for the current lifecycle checks. Keep the local build directory
 trusted. Review and verify the native runtime before executing anything.
 
 1. Create `relay\dist\containment` in the repository. Extract the
@@ -25,23 +24,11 @@ trusted. Review and verify the native runtime before executing anything.
 2. Select an existing trusted Mistral Nemo GGUF. The test used the local
    Ollama `mistral-nemo:latest` model layer with the exact digest in the
    report. No Ollama server is involved. Allow about 8 GB for a temporary
-   copy. Supply an operator-controlled RFC 1918 TCP endpoint below.
-3. From the repository root in the developer prompt, run
+   copy. Set `GGUF` to the trusted local file.
 
-```bat
-cl /nologo /std:c++17 /W4 /O2 /MT /EHsc windows\worker.cpp /Fo:relay\dist\containment\worker.obj /Fe:relay\dist\containment\worker.exe
-python scripts\validate-windows-containment.py --model "%GGUF%" --lan-ip "%LAN_IP%" --lan-port "%LAN_PORT%" --report relay\dist\containment\run.json
-python -m unittest discover -s tests -p test_windows_containment.py
-```
+## Historical CLI evidence (not the current launcher)
 
-Use a fresh output path. Setup or cleanup errors may abort without a report.
-Any nonzero exit, missing or stale evidence, failed control, or change to
-the bound configuration disqualifies the run. The operator owns updates and
-must verify a new runtime archive and repeat the probes after changes.
-
-## What ran
-
-The validator creates a unique AppContainer profile and stages copies of the
+The retired validator created a unique AppContainer profile and staged copies of the
 runtime, weights and policy with read/execute access for that SID. It grants
 no access to original weights or other user directories. Host-only synthetic
 files and a random Credential Manager entry serve as controls. Cleanup removes
@@ -49,7 +36,7 @@ the temporary credential, staged files and profile. An interrupted validator
 can leave disposable state behind. Check for the specific run's
 `Charis.Test.<uuid>` identity and `charis-probe-` directory after an interruption.
 
-The native launcher applies a capability-free AppContainer, explicit
+That native launcher applied a capability-free AppContainer, explicit
 handle list and one-process kill-on-close job at process creation. The job
 handle stays with the launcher. The engine gets NUL input, two private
 output pipes and an allowlist of Windows directory variables. Cancellation
@@ -57,7 +44,7 @@ or loss of the control pipe terminates the owned job. Forced launcher death
 closes the job handle. Each lifecycle test waits for a generated digit,
 checks the engine is still running and observes its process handle signal.
 
-The adversarial executable and CPU completion use the same launch policy.
+The adversarial executable and CPU completion used the same launch policy.
 The unconfined control opened the disposable database, canary, synthetic
 credential, policy and model with the requested rights. Confined opens
 returned access denied. Child creation failed with quota error 1816.
@@ -87,29 +74,35 @@ per-dispatch verification of the actual runtime and policy, private IPC,
 owner disclosure approval, cancellation and late-result rejection in Relay,
 and fresh tests of that integrated path. Keep private eligibility false.
 
-## Protocol 3 CPU adapter
+## Managed CPU adapter
 
-[Adapter evidence](evidence/2026-12-08-windows-contained-adapter.json) covers
-the direct llama.cpp engine, including real generation and interruption.
-It supersedes the original CLI experiment for this opt-in path only.
+[Historical adapter evidence](evidence/2026-12-08-windows-contained-adapter.json)
+covers real generation and interruption **before** the engine and launcher
+hardening. Neither recorded fingerprint validates the current implementation.
 The HTTP provider retains its resident-model requirement. This adapter
-advertises `loaded=false` and `ready=true` for an available cold start.
-Neither flag grants authority to handle private data.
+advertises `loaded=false` and `ready=true` for an available cold start. In
+Relay protocol 4 its `roles` are `answer` and `reviewer`, never structured
+`main` (including synthesis). Select a different main before enabling review.
+None of these claims grants authority to handle private data.
 
 Use the same b13077 CPU archive and Mistral Nemo layer described above.
-Build worker.exe as above. From the matching llama.cpp b13077 source,
+From the matching llama.cpp b13077 source,
 copy include/llama.h and ggml/include/{ggml,ggml-alloc,ggml-backend,
 ggml-cpu,ggml-opt,gguf}.h into relay/dist/containment. Use the x64 developer
-prompt and set GGUF, LAN_IP and LAN_PORT as above.
+prompt and set `GGUF` as above. Use a fresh report path.
 
 ```bat
-cl /nologo /std:c++17 /W3 /O2 /MT /EHsc /Irelay\dist\containment windows\engine.cpp /Fo:relay\dist\containment\engine.obj /Fe:relay\dist\containment\engine.exe
-python scripts\validate-windows-containment.py --adapter --model "%GGUF%" --lan-ip "%LAN_IP%" --lan-port "%LAN_PORT%" --report relay\dist\containment\adapter.json
+scripts\build-windows-worker.cmd
+python -m unittest tests.test_windows_contained_provider tests.test_windows_containment
+python scripts\validate-windows-containment.py --adapter --model "%GGUF%" --report relay\dist\containment\adapter.json
 python scripts\build-relay.py
 ```
 
-Review the new report and require a zero validator exit. Use its printed
-`windows-contained:<launch_sha256>` as the local pairing endpoint.
+The validator exercises only the production pipe, cancellation and host death.
+It prints a **synthetic-only** pairing fingerprint if all three checks pass,
+but exits `2` because the former denial probes are **unverified**. Exit `1`
+or a setup/cleanup error is not a successful lifecycle run. There is no
+production diagnostic, unconfined control, CLI inference or socket mode.
 Use a fresh owner-only state directory, trusted matching Core and a private
 invitation via stdin as in [Windows pairing](WINDOWS-RELAY.md). Supply
 the verified Core IP, endpoint and paths locally. In PowerShell, for example,
@@ -126,23 +119,38 @@ locally when retiring the pairing. An ungraceful Relay exit can leave a
 disposable profile and staged model copy. The native launcher loses its
 control pipe on Relay death, and launcher death closes the one-process job.
 
-At startup the adapter creates a fresh AppContainer and stages the model,
-native binaries, policy and CPU libraries. The paired digest covers these,
-the adapter source, OS build and revision, and a hash of the six selected
+At startup the adapter stages a fixed file set on a local disk with protected
+owner ACLs at creation. It seals both the directory and individual files
+read/execute-only. Each request gets a new capability-free AppContainer SID
+with read/execute access; its grant is removed and profile deleted on exit.
+The paired digest covers the staged files, policy, adapter and ACL helper
+source, OS build and revision, and a hash of the six selected
 environment values. It excludes system DLL bytes, the surrounding Python
 interpreter and Core. Inventory checks metadata. Each request rehashes
-staged files with write/delete sharing denied through inference. Changing
+staged files with write/delete sharing denied through inference. The engine
+loads fixed baseline CPU libraries by absolute filename with System32-only
+dependency resolution. It does not enumerate plugins. Changing
 the bound runtime requires fresh validation and pairing. No model-selected
 path, switch, HTTP fallback or automatic download exists.
 
 Engine input is a little-endian 32-bit length and up to 64 KiB of UTF-8 on
-a private pipe. The context is 8192 tokens with 512 reserved for generation.
+a private pipe; the engine is running before the launcher forwards the
+frame. Only the literal outer instruction delimiters enable special-token
+parsing. All task and reviewer text is tokenized as ordinary content; this
+is not a guarantee against semantic prompt injection. The context is 8192
+tokens with 512 reserved for generation.
 Only explicit end-of-generation produces success. Error 7 signals truncation.
 Relay drains and discards diagnostics, checks the 64 KiB output envelope and
 streams only ordinary text. Structured reviewer requests must return a single
 answer with the original excerpt reference. Parent delegation and synthesis
 are left to Core's main provider. A cancelled request cannot commit its
 partial text. The local journal stores only attempt IDs and states.
+
+The one-process kill-on-close job limits total committed memory to 12 GiB
+and user-mode CPU time to 360 seconds; it applies the build SDK's full set
+of basic UI restrictions and dies on unhandled exceptions. Launcher and
+engine suppress WER UI and heap collection for their processes. This does
+not override administrator dump policy or prove no dump can be written.
 
 This local pairing pin is an operator choice. The digest is unsigned and
 does not attest the host to Core. The current protocol has no per-dispatch
@@ -158,10 +166,16 @@ in-memory test scheduler. It needs no Mac host or externally shared invite.
 python scripts/smoke-windows-relay.py --contained $endpoint --model mistral-nemo:contained-cpu --gguf $gguf
 ```
 
-The Windows run rejected a mismatched certificate pin, paired with the
+The historical protocol 3 Windows run rejected a mismatched certificate pin, paired with the
 correct one, reported 8192 tokens with cold-start readiness and returned
 the exact synthetic answer 42 with matching streamed text. The peer
 cancelled a second request during generation. After reconnect, the worker
 returned a structured review with its exact excerpt reference and zero
 provisional JSON chunks. Revocation and credential removal passed.
 This tests the review contract, without scoring the review's substance.
+
+On a disposable paired Core, `scripts/validate-contained-remote.py` also checks
+the current role advertisement and both rejected structured-main placements
+before running a scripted parent with the remote reviewer. The runner sends
+bundled input only and revokes the selected device. The protocol 3 evidence
+above does not verify these new protocol 4 checks on hardware.

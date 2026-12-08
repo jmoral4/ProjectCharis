@@ -3,7 +3,8 @@
 Milestone 4 adds one main agent and one reviewer per chat, with one model-proposed
 review per parent turn. Core owns disclosure, placement, budgets and child lifecycle.
 Local scripted tests and real Qwen3 inference through a packaged TLS Relay have
-passed. Windows RTX and three-device release checks remain deferred in the
+passed in earlier milestones. The [Mac–Windows desktop report](WINDOWS-LAN-VALIDATION.md)
+records a two-device exercise; laptop and full three-device checks remain in the
 [remote integration checklist](REMOTE-SMOKE-CHECKLIST.md).
 
 ## Start a review
@@ -13,6 +14,12 @@ then open **Configure reviewer** and select its model/device. Saving grants only
 the bundled patch, criteria and role instructions to that reviewer. Press **Run**.
 The model must actually propose the review; merely configuring a reviewer does not
 fabricate a delegation or guarantee the model will choose it.
+
+Select a main that advertises `main` for both requesting review and synthesizing
+the result, and a reviewer that advertises `reviewer`. A managed Windows CPU
+Relay can review or answer ordinary chats but cannot act as a structured main.
+Adding a reviewer to a chat already pinned to it is refused; switch the main
+first. These capabilities are work formats, not disclosure grants.
 
 The CLI equivalent, against an already-running Core:
 
@@ -91,8 +98,9 @@ review and do not consume calls before dispatch.
 All main requests, child requests and retries share the original parent turn's
 12-call budget and absolute five-minute deadline. Starting a child requires at
 least two calls left, reserving one for the main answer. Child retries cannot
-renew a deadline or start a fresh budget. Only an exhausted parent's explicit
-`resume --new-turn` starts a new owner-authorized turn.
+renew a deadline or start a fresh budget. Deadline expiry takes precedence over
+skipping or approving a review, even between scheduled inventory polls. Only an
+exhausted parent's explicit `resume --new-turn` starts a new owner-authorized turn.
 
 An accepted child result, its completed state, attributed parent evidence and one
 durable continuation queue entry are committed together. A unique delegation per
@@ -111,6 +119,8 @@ Owner controls are explicit:
   new destination. No new request is dispatched merely by reassignment.
 - **Continue without review** (or cancelling the child) closes the child, records
   `skipped`, and queues a parent response that must identify the skipped review.
+  If the store is at its quota, cancellation still works, but the parent stays
+  paused rather than queuing new work in storage reserved for recovery.
 - **Cancel** on the parent atomically invalidates outstanding child work and all
   pending parent questions before best-effort transport cancellation. Late replies
   cannot resurrect either task. Unrelated chats continue.
@@ -155,9 +165,9 @@ the child shows running status and then its accepted answer. Output-cap finishes
 are rejected with `output_limit`, including through Relay. There is no automatic
 repair, coercion of invalid fields, inference retry or cloud fallback.
 
-Relay protocol **2** carries the optional host-generated `work` envelope and typed
-output-limit failures. Update and rebuild Core/Relay together; protocol-1 Relays
-are rejected before receiving work. Pairing configuration and owner IPC retain
+Relay protocol **4** carries advertised adapter roles, the optional host-generated
+`work` envelope and typed output-limit failures. Update and rebuild Core/Relay
+together; other protocol versions are rejected before receiving work. Pairing configuration and owner IPC retain
 their existing versions. Schema **5** adds review settings, delegation records,
 parent/child links and blocked/completed states, preserving existing IDs, histories,
 checkpoints and queues transactionally. Failed migrations roll back.
@@ -184,8 +194,10 @@ credentials, then removes its credentials/state. One real model serves the main 
 reviewer roles. It tests completed review and an explicit live skip with unrelated
 scripted work. It does not instrument the real engine's incoming request log; input
 isolation is supported by the separate captured-input tests, not by absence of a
-marker in a model answer.
+marker in a model answer. Only the exact pregranted disclosure can proceed
+unattended. If the model proposes changed material, the runner stops rather
+than recording an approval on the owner's behalf.
 
-See the [8 December local validation report](REVIEWER-VALIDATION.md). Windows
-Credential Manager, real RTX behavior, three-device overlap, and destination
-containment remain unverified. Pairing/delegation does not enable private workloads.
+See the historical [8 December local validation report](REVIEWER-VALIDATION.md)
+and [Windows LAN report](WINDOWS-LAN-VALIDATION.md). Neither establishes current
+three-device acceptance or authorizes private workloads.

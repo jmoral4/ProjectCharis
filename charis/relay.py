@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import hashlib
 import hmac
+import http.client
 import ipaddress
 import json
 import os
@@ -18,24 +19,33 @@ from .errors import StoreError
 from .keyvault import KeyVault
 from .local_provider import LocalProvider
 from .provider import ProviderError, OutputLimitExceeded
-from .relay_files import check, lock, read_json, save_json
-from .relay_protocol import HEARTBEAT_SECONDS, message, read, send, validate
+from .relay_files import lock, open_database, read_json, save_json
+from .relay_protocol import (HEARTBEAT_SECONDS, WORK_ROLES, Sender, envelope_role, message,
+                             peer_certificate, read, send, validate)
 from .wire import decode, ProtocolError
 from . import windows_contained as cpu
+
+
+class JournalFull(StoreError):
+    def __init__(self):
+        super().__init__("Relay deduplication journal is full; revoke this device and re-pair with a new identity.")
 
 
 async def connect(config, tls):
     reader, writer = await asyncio.wait_for(asyncio.open_connection(config["host"], config["port"],
         ssl=tls, server_hostname="charis-core", ssl_handshake_timeout=3, ssl_shutdown_timeout=1), 5)
-    cert = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
-    if not cert or not hmac.compare_digest(hashlib.sha256(cert).hexdigest(), config["core_fingerprint"]):
+    try:
+        cert = peer_certificate(writer)
+        if not cert or not hmac.compare_digest(hashlib.sha256(cert).hexdigest(), config["core_fingerprint"]):
+            raise ProtocolError("Core certificate fingerprint does not match; no pairing data sent")
+    except (OSError, ValueError, ProtocolError):
         writer.transport.abort()
-        raise ProtocolError("Core certificate fingerprint does not match; no pairing data sent")
+        raise
     return reader, writer
 
 
 async def join(state, invitation, host, label, endpoint, model, vault=None):
-    vault = vault or KeyVault()
+    vault = KeyVault() if vault is None else vault
     if (state / "relay.json").exists():
         raise StoreError("Relay is already paired; disconnect locally before pairing again")
     if endpoint.startswith(cpu.PREFIX):
@@ -51,7 +61,7 @@ async def join(state, invitation, host, label, endpoint, model, vault=None):
     outgoing = validate(message("join", token=invitation["token"], label=label, csr=csr))
     # Validate pin and model shape even before opening the socket.
     validate(message("joined", device="0" * 32, certificate="validation", ca="validation", fingerprint=invitation["fingerprint"]))
-    validate(message("inventory", revision=1, model=model, loaded=False, ready=False, context_tokens=None))
+    validate(message("inventory", revision=1, model=model, loaded=False, ready=False, context_tokens=None, roles=["answer"]))
     config = {"v": 1, "host": str(ipaddress.ip_address(host)), "port": invitation["port"],
               "core_fingerprint": invitation["fingerprint"], "endpoint": endpoint, "model": model}
     reader, writer = await connect(config, context({}, bootstrap=True))
@@ -89,7 +99,7 @@ class Relay:
             raise StoreError("Invalid Relay configuration")
         ipaddress.ip_address(self.config["host"])
         validate(message("hello", device=self.config["device"]))
-        validate(message("inventory", revision=1, model=self.config["model"], loaded=False, ready=False, context_tokens=None))
+        validate(message("inventory", revision=1, model=self.config["model"], loaded=False, ready=False, context_tokens=None, roles=["answer"]))
         validate(message("joined", device=self.config["device"], certificate=self.config["certificate"],
                          ca=self.config["ca"], fingerprint=self.config["core_fingerprint"]))
         endpoint = self.config["endpoint"]
@@ -105,54 +115,44 @@ class Relay:
         self.tls = context(self.config, vault)
         journal = state / ("attempts-" + self.config["device"] + ".sqlite3")
         # No prompts/results in this journal; duplicate attempts are never replayed.
-        if os.name == "nt":
-            from .relay_files import open_windows_database
-            self.db = open_windows_database(journal)
-        else:
-            if journal.exists():
-                check(journal)
-            previous = os.umask(0o077)
-            try:
-                self.db = sqlite3.connect(journal, isolation_level=None)
-            finally:
-                os.umask(previous)
-        self.db.execute("PRAGMA max_page_count=4096")
-        self.db.execute("CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, state TEXT NOT NULL) STRICT")
+        self.db = open_database(journal)
+        try:
+            if self.db.execute("PRAGMA max_page_count=4096").fetchone()[0] != 4096:
+                raise StoreError("Relay attempt database exceeds its page limit")
+            self.db.execute("CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, state TEXT NOT NULL) STRICT")
+        except BaseException:
+            self.db.close()
+            raise
         self.job = None
         self.cancel = None
         self.request_id = None
-        self.writer = None
+
+    @property
+    def roles(self):
+        if isinstance(self.adapter, cpu.Contained):
+            return ["answer", "reviewer"]
+        if isinstance(self.adapter, LocalProvider):
+            return list(WORK_ROLES)
+        raise ProviderError("Unknown Relay adapter")
 
     def inventory(self):
         if isinstance(self.adapter, cpu.Contained):
             return self.adapter.inventory()
-        connection = self.adapter.connection(3)
-        try:
-            connection.request("GET", "/api/ps", headers=self.adapter.headers())
-            response = connection.getresponse()
-            if response.status != 200: raise ProviderError("Loaded inventory unavailable")
-            raw = response.read(65537)
-            if len(raw) > 65536: raise ProviderError("Loaded inventory too large")
-            body = decode(raw)
-            models = body.get("models") if isinstance(body, dict) else None
-            if not isinstance(models, list): raise ProviderError("Invalid loaded inventory")
-            row = next((row for row in models if isinstance(row, dict) and row.get("name") == self.config["model"]), None)
-            context_tokens = row.get("context_length") if row else None
-            if type(context_tokens) is not int or not 0 < context_tokens <= 2**31: context_tokens = None
-            return bool(row), context_tokens
-        finally:
-            connection.close()
+        row = self.adapter.resident_model(self.config["model"])
+        context_tokens = row.get("context_length") if row is not None else None
+        if type(context_tokens) is not int or not 0 < context_tokens <= 2**31: context_tokens = None
+        return row is not None, context_tokens
 
     async def heartbeat(self):
         revision = 0
         while True:
             try: ready, capacity = await asyncio.to_thread(self.inventory)
-            except (OSError, StoreError, ProviderError): ready, capacity = False, None
+            except (OSError, http.client.HTTPException, StoreError, ProviderError): ready, capacity = False, None
             loaded = ready and not isinstance(self.adapter, cpu.Contained)
             revision += 1
-            await send(self.writer, message("inventory", revision=revision, model=self.config["model"],
-                                           loaded=loaded, ready=ready, context_tokens=capacity))
-            await send(self.writer, message("ping"))
+            await self.send(message("inventory", revision=revision, model=self.config["model"],
+                                    loaded=loaded, ready=ready, context_tokens=capacity, roles=self.roles))
+            await self.send(message("ping"))
             await asyncio.sleep(HEARTBEAT_SECONDS)
 
     async def execute(self, value):
@@ -165,8 +165,12 @@ class Relay:
             if cancel.is_set():
                 raise ProviderError("Cancelled")
             sequence += 1
-            asyncio.run_coroutine_threadsafe(send(self.writer, message("chunk", request_id=request_id,
-                sequence=sequence, text=text)), loop).result(timeout=4)
+            pending = asyncio.run_coroutine_threadsafe(self.send(message("chunk", request_id=request_id,
+                sequence=sequence, text=text), cancel=cancel), loop)
+            try: pending.result(timeout=4)
+            except TimeoutError:
+                pending.cancel()
+                raise
         worker = None
         try:
             # HTTP requires a resident model. A managed CPU pairing opts into cold starts.
@@ -174,78 +178,113 @@ class Relay:
             if cancel.is_set():
                 raise ProviderError("Cancelled")
             if not ready:
-                await send(self.writer, message("error", request_id=request_id, reason="model_unavailable")); return
-            await send(self.writer, message("ack", request_id=request_id))
-            worker = asyncio.create_task(asyncio.to_thread(self.adapter.complete, value["payload"].encode(),
-                model=self.config["model"], cancel=cancel, on_chunk=chunk))
-            raw = await asyncio.wait_for(asyncio.shield(worker), value["timeout"])
-            if cancel.is_set():
-                raise ProviderError("Cancelled")
-            await send(self.writer, message("result", request_id=request_id, payload=raw.decode()))
-        except (OSError, StoreError, ProviderError, ValueError, TimeoutError) as error:
+                terminal = message("error", request_id=request_id, reason="model_unavailable")
+            else:
+                await self.send(message("ack", request_id=request_id))
+                worker = asyncio.create_task(asyncio.to_thread(self.adapter.complete, value["payload"].encode(),
+                    model=self.config["model"], cancel=cancel, on_chunk=chunk))
+                done, _ = await asyncio.wait((worker,), timeout=value["timeout"])
+                if not done:
+                    raise TimeoutError
+                raw = worker.result()
+                if cancel.is_set():
+                    raise ProviderError("Cancelled")
+                terminal = validate(message("result", request_id=request_id, payload=raw.decode()))
+        except (OSError, http.client.HTTPException, StoreError, ProviderError, ValueError) as error:
             reason = "cancelled" if cancel.is_set() else (
                 "output_limit" if isinstance(error, OutputLimitExceeded) else "provider_failed")
-            try: await send(self.writer, message("error", request_id=request_id, reason=reason))
-            except (OSError, TimeoutError): pass
+            terminal = message("error", request_id=request_id, reason=reason)
         finally:
-            cancel.set(); self.adapter.cancel(request_id)
+            cancel.set()
             if worker:
                 # Keep capacity occupied until the provider worker actually exits.
+                if not worker.done():
+                    self.adapter.cancel(request_id)
                 await asyncio.gather(worker, return_exceptions=True)
             self.db.execute("UPDATE attempts SET state='finished_or_uncertain' WHERE id=?", (request_id,))
             self.cancel = None; self.request_id = None
+        # A terminal frame lets Core dispatch again. Journal and release the
+        # actual worker first, not merely its asyncio waiter.
+        await self.send(terminal)
 
     async def session(self):
+        remaining = 10000 - self.db.execute("SELECT count(*) FROM attempts").fetchone()[0]
+        if remaining <= 0:
+            raise JournalFull()
         reader, writer = await connect(self.config, self.tls)
-        self.writer = writer
+        self.send = Sender(writer)
+        self.job = None
         heartbeat = None
+        def finish_task(task):
+            if not task.cancelled() and task.exception() is not None:
+                writer.transport.abort()
+            elif task is self.job and remaining == 0:
+                # Flush the last attempt's terminal frame, then retire the
+                # identity. A full journal is permanent, not a reconnect event.
+                writer.close()
         try:
-            await send(writer, message("hello", device=self.config["device"]))
+            await self.send(message("hello", device=self.config["device"]))
             welcome = await read(reader, 5)
             if welcome != message("welcome", device=self.config["device"]):
                 raise ProtocolError("Unexpected Core greeting")
             heartbeat = asyncio.create_task(self.heartbeat())
+            heartbeat.add_done_callback(finish_task)
             while True:
                 value = await read(reader)
                 if value["kind"] == "pong": continue
-                if value["kind"] == "cancel":
-                    if value["request_id"] == self.request_id:
-                        self.cancel.set(); self.adapter.cancel(self.request_id)
-                    continue
                 if value["kind"] != "dispatch": raise ProtocolError("Unexpected Core operation")
                 request_id = value["request_id"]
                 if self.db.execute("SELECT 1 FROM attempts WHERE id=?", (request_id,)).fetchone():
-                    await send(writer, message("error", request_id=request_id, reason="uncertain")); continue
-                if self.job and not self.job.done():
-                    await send(writer, message("error", request_id=request_id, reason="busy")); continue
+                    await self.send(message("error", request_id=request_id, reason="uncertain")); continue
+                if self.request_id is not None:
+                    await self.send(message("error", request_id=request_id, reason="busy")); continue
+                if self.job:
+                    await self.job  # May still be draining its terminal frame.
                 if value["model"] != self.config["model"]:
-                    await send(writer, message("error", request_id=request_id, reason="model_unavailable")); continue
+                    await self.send(message("error", request_id=request_id, reason="model_unavailable")); continue
                 payload = decode(value["payload"].encode())
                 if (type(payload) is not dict or not {"v", "request_id", "objective", "input", "checkpoint"} <= set(payload) <= {"v", "request_id", "objective", "input", "checkpoint", "work"}
                         or type(payload["v"]) is not int or payload["v"] != 1 or payload["request_id"] != request_id):
                     raise ProtocolError("Invalid inference envelope")
-                if self.db.execute("SELECT count(*) FROM attempts").fetchone()[0] >= 10000:
-                    raise StoreError("Relay deduplication journal is full; re-pair with a new identity")
+                if envelope_role(payload) not in self.roles:
+                    await self.send(message("error", request_id=request_id, reason="unsupported_role")); continue
+                if remaining == 0:
+                    raise JournalFull()
                 self.db.execute("INSERT INTO attempts VALUES (?,'in_flight')", (request_id,))
+                remaining -= 1
                 self.request_id = request_id
                 self.cancel = threading.Event()
                 self.job = asyncio.create_task(self.execute(value))
+                self.job.add_done_callback(finish_task)
         finally:
             if heartbeat:
-                heartbeat.cancel(); await asyncio.gather(heartbeat, return_exceptions=True)
-            if self.job and not self.job.done():
-                if self.cancel: self.cancel.set()
-                if self.request_id: self.adapter.cancel(self.request_id)
-                self.job.cancel()
-                await asyncio.gather(self.job, return_exceptions=True)
+                heartbeat.cancel()
+            if self.cancel:
+                self.cancel.set(); self.adapter.cancel(self.request_id)
             writer.close()
-            try: await asyncio.wait_for(writer.wait_closed(), 1)
-            except (OSError, TimeoutError): writer.transport.abort()
+            try:
+                tasks = [task for task in (heartbeat, self.job) if task is not None]
+                cleanup = asyncio.gather(*tasks, return_exceptions=True)
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    await cleanup
+                    raise
+                if not asyncio.current_task().cancelling():
+                    for task in tasks:
+                        if not task.cancelled(): task.result()
+                    if remaining == 0:
+                        raise JournalFull()
+            finally:
+                try: await asyncio.wait_for(writer.wait_closed(), 1)
+                except (OSError, TimeoutError): writer.transport.abort()
 
     async def serve(self):
         try:
             while True:
                 try: await self.session()
+                except JournalFull:
+                    raise
                 except (OSError, StoreError, ProviderError, TimeoutError, asyncio.IncompleteReadError):
                     print('{"state":"disconnected","retry_seconds":5}', flush=True)
                 await asyncio.sleep(5)
@@ -325,6 +364,9 @@ def main(argv=None):
                     result = {"state": "disconnected", "revoke_at_core": config["device"]}
             print(json.dumps(result, ensure_ascii=True))
             return 0
+    except JournalFull as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except (StoreError, ProviderError, subprocess.SubprocessError, OSError, ValueError,
             sqlite3.Error, asyncio.IncompleteReadError):
         print("Relay operation failed; inspect configuration, approval, credentials and endpoint availability.", file=sys.stderr)

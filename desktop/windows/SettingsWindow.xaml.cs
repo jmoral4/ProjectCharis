@@ -7,10 +7,15 @@ namespace Charis;
 
 public partial class SettingsWindow : Window
 {
+    private record ModelChoice(string Id)
+    {
+        public string Label => DisplayText.Visible(Id);
+    }
+
     private readonly CoreClient? client;
     private bool working;
     internal Exception? Failure { get; private set; }
-    internal string Folder => Location.Text.Trim();
+    internal string Folder { get; private set; } = "";
 
     internal SettingsWindow(string path, CoreClient? client = null)
     {
@@ -52,16 +57,19 @@ public partial class SettingsWindow : Window
         {
             var endpoint = Location.Text.Trim();
             if (save)
-                await client.Call("local_setup", new { endpoint, model = (string)Models.SelectedItem });
+            {
+                if (Models.SelectedItem is not ModelChoice chosen) throw new InvalidOperationException("Choose a model from the current inventory.");
+                await client.Call("local_setup", new { endpoint, model = chosen.Id });
+            }
             else
             {
                 var rows = (await client.Call("local_models", new { endpoint })).AsArray();
-                Models.ItemsSource = rows.Select(m => m!.ToString()).ToArray();
+                Models.ItemsSource = rows.Select(m => new ModelChoice(m!.ToString())).ToArray();
                 if (rows.Count == 0) Feedback.Text = "The server returned no models.";
                 else Models.SelectedIndex = 0;
             }
         }
-        catch (InvalidOperationException ex) { Feedback.Text = ex.Message; }
+        catch (InvalidOperationException ex) { Feedback.Text = DisplayText.Visible(ex.Message, multiline: true); }
         catch (Exception ex) { Failure = ex; }
         finally
         {
@@ -83,9 +91,10 @@ public partial class SettingsWindow : Window
     private async void ApplyClick(object sender, RoutedEventArgs e)
     {
         if (client != null) { await Request(true); return; }
-        if (!Path.IsPathFullyQualified(Folder) || Folder.StartsWith(@"\\") || !Path.IsPathRooted(Folder))
+        try { Folder = StateFolder.Validate(Location.Text); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Feedback.Text = "Choose an absolute local folder.";
+            Feedback.Text = StateFolder.Requirement;
             return;
         }
         DialogResult = true;

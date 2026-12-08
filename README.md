@@ -10,6 +10,10 @@ Start with [macOS Desktop setup](docs/DESKTOP-DEVELOPMENT.md), [Windows Desktop 
 
 ## Two chats on three machines
 
+This is the intended release scenario, not a validated three-device setup.
+The [two-device exercise](docs/WINDOWS-LAN-VALIDATION.md) used bundled prompts;
+free-form chats currently use only the scripted providers.
+
 Imagine HY4 is using most of your Mac’s memory for a research chat. You open a development chat in the same window, choose Qwen4 on your RTX desktop and assign Inkling-2-mini on your laptop to review a patch.
 
 The reviewer receives the selected patch and review criteria. Its findings return to the development chat while research continues. If the laptop sleeps, you can wait, reassign the review or finish without it. Closing the window leaves both chats running.

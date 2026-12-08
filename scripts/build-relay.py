@@ -5,8 +5,9 @@ import tempfile
 import zipapp
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ("__init__", "relay", "relay_protocol", "relay_files", "wire", "errors",
-           "certificates", "keyvault", "windows_security", "windows_contained", "local_provider", "provider")
+MODULES = ("__init__", "relay", "relay_protocol", "relay_files", "wire", "errors", "openssl_tool",
+           "certificates", "keyvault", "windows_security", "windows_contained", "local_provider", "provider",
+           "posix_state")
 
 
 def main():

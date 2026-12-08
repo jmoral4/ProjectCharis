@@ -9,6 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="core_bootstrap.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../charis/*.py" Link="charis/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from charis.errors import StoreError
 from charis.relay_files import check, directory, lock, write_new
@@ -124,3 +124,41 @@ os._exit(42)
                        check=True, capture_output=True)
         with self.assertRaisesRegex(StoreError, "another account"):
             check(self.file)
+
+    def test_owner_only_but_inheriting_file_is_refused(self):
+        from charis.relay_files import read_config
+        # All inherited trustees are allowed; it is inheritance itself that is unsafe.
+        subprocess.run(["icacls.exe", str(self.file), "/inheritance:e"], check=True, capture_output=True)
+        with self.assertRaisesRegex(StoreError, "protected DACL"):
+            read_config(self.file)
+
+    def test_inherited_entry_is_refused_even_on_protected_dacl(self):
+        import ctypes as c
+        from ctypes import wintypes as w
+        from charis.windows_security import api, user_sid
+        advapi, kernel = api()
+        convert = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        convert.argtypes = [w.LPCWSTR, w.DWORD, c.POINTER(c.c_void_p), c.c_void_p]
+        advapi.SetFileSecurityW.argtypes = [w.LPCWSTR, w.DWORD, c.c_void_p]
+        descriptor = c.c_void_p()
+        self.assertTrue(convert(f"D:P(A;ID;FA;;;{user_sid(advapi, kernel)})", 1, c.byref(descriptor), None))
+        try:
+            self.assertTrue(advapi.SetFileSecurityW(str(self.file), 0x80000004, descriptor))
+        finally:
+            kernel.LocalFree(descriptor)
+        with self.assertRaisesRegex(StoreError, "inherited access"):
+            check(self.file)
+
+    def test_private_export_discards_failed_write_without_touching_existing_file(self):
+        from charis.windows_store import export_invite
+        from charis.relay_files import read_json
+        path = self.state / "invite.json"
+        mesh = Mock()
+        mesh.invite.return_value = {"token": "synthetic", "expires_at": 123}
+        with patch("os.fsync", side_effect=OSError()), self.assertRaises(StoreError):
+            export_invite(path, mesh)
+        self.assertFalse(path.exists())
+        self.assertEqual(export_invite(path, mesh), {"expires_at": 123})
+        with self.assertRaises(StoreError):
+            export_invite(path, mesh)
+        self.assertEqual(read_json(path), mesh.invite.return_value)

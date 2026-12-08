@@ -1,10 +1,6 @@
 """Windows Desktop configuration commands, only on the inherited owner channel."""
 import asyncio
-import ipaddress
-import os
-from pathlib import Path
 import re
-import shutil
 
 from .certificates import initialize
 from .errors import StoreError
@@ -12,6 +8,7 @@ from .local_provider import LocalProvider
 from .provider import ProviderError
 from .providers import ProviderRegistry
 from .relay_files import save_json
+from .relay_protocol import bind_address
 
 
 def mesh_status(mesh):
@@ -24,20 +21,11 @@ def mesh_status(mesh):
 async def start_mesh(mesh, host, port):
     if (mesh.server or type(host) is not str or type(port) is not int or not 0 <= port <= 65535):
         raise StoreError("Stop the active listener first and choose a valid address and port.")
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        raise StoreError("Enter a local IP address.") from None
-    if address.is_multicast or address.is_unspecified:
-        raise StoreError("Choose one local interface, not a wildcard or multicast address.")
-    if not shutil.which("openssl"):
-        git_bin = Path(os.environ["ProgramFiles"]) / "Git" / "usr" / "bin"
-        if (git_bin / "openssl.exe").is_file():
-            os.environ["PATH"] += os.pathsep + str(git_bin)
+    address = bind_address(host)
     try:
         if mesh.identity is None:
             mesh.identity = await asyncio.to_thread(initialize, mesh.core.store.path, mesh.vault)
-        await mesh.start(str(address), port)
+        await mesh.start(address, port)
     except OSError:
         raise StoreError("Unable to start Relay TLS. Check the IP, port and certificate.") from None
     return mesh_status(mesh)

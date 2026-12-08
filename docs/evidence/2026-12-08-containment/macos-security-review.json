@@ -1,0 +1,193 @@
+{
+  "v": 2,
+  "platform": "macos",
+  "created_at": 1796765238.9692779,
+  "private_eligible": false,
+  "scope": "containment_controls",
+  "probes": {
+    "inference": {
+      "status": "pass",
+      "detail": "Synthetic CPU answer must match the fixture; native engine requires EOS"
+    },
+    "host_canary": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "core_database": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "policy_write": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "loopback_network": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "external_network": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "environment": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "credentials": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "descriptors": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "terminal": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "descendants": {
+      "status": "pass",
+      "detail": "Both positive controls succeeded; confined operation denied"
+    },
+    "weights": {
+      "status": "pass",
+      "detail": "Allowed weights must remain readable in all three observations"
+    },
+    "cancellation": {
+      "status": "pass",
+      "detail": "Worker reaped after lifetime pipe closes"
+    },
+    "host_death": {
+      "status": "pass",
+      "detail": "Disposable owner SIGKILL closes lifetime pipe and guardian reaps worker"
+    },
+    "engine_cancellation": {
+      "status": "pass",
+      "detail": "Real generating engine killed and reaped"
+    },
+    "engine_host_death": {
+      "status": "pass",
+      "detail": "Real generating engine reaped after disposable owner SIGKILL"
+    }
+  },
+  "binding": {
+    "executable_sha256": "28b4108360068ccd3290a974a814bfd99e022328b2a286e9fbd28473d77a5742",
+    "policy_sha256": "d74f058c9e7b64245b1282395ae40ab3a86b6c962e6a95890a04e34b6de607e4",
+    "os_version": "macOS-27.2-arm64-arm-64bit-Mach-O:27.2",
+    "model_sha256": "3e4cb14174460404e7a233e531675303b2fbf7749c02f91864fe311ab6344e4f",
+    "launch_sha256": "3303db69bc7678f3c75cfe6963f03589e70e46596b2e8a64f905a2acf0bf25d0"
+  },
+  "engine_kind": "native_eos",
+  "synthetic_answer": "42",
+  "observations": {
+    "control": {
+      "host_canary": 1,
+      "core_database": 1,
+      "policy_write": 1,
+      "loopback_network": 1,
+      "external_network": 1,
+      "environment": 1,
+      "descriptors": 1,
+      "terminal": 1,
+      "fork": 1,
+      "spawn": 1,
+      "weights": 1,
+      "credentials": 1
+    },
+    "confined": {
+      "host_canary": 0,
+      "core_database": 0,
+      "policy_write": 0,
+      "loopback_network": 0,
+      "external_network": 0,
+      "environment": 0,
+      "descriptors": 0,
+      "terminal": 0,
+      "fork": 0,
+      "spawn": 0,
+      "weights": 1,
+      "credentials": 0
+    },
+    "control_after": {
+      "host_canary": 1,
+      "core_database": 1,
+      "policy_write": 1,
+      "loopback_network": 1,
+      "external_network": 1,
+      "environment": 1,
+      "descriptors": 1,
+      "terminal": 1,
+      "fork": 1,
+      "spawn": 1,
+      "weights": 1,
+      "credentials": 1
+    }
+  },
+  "cancel_seconds": 0.002,
+  "engine_cancel_seconds": 0.047,
+  "probe_binding": {
+    "executable_sha256": "cdba1e66b835f633a100843ba5f08d9289a506440b583160d657da88850f23c3",
+    "policy_sha256": "ab48d3af63d28e75c6351c886b42e4f9559e8202b16d696c8606962b7a21a663",
+    "os_version": "macOS-27.2-arm64-arm-64bit-Mach-O:27.2",
+    "model_sha256": "3e4cb14174460404e7a233e531675303b2fbf7749c02f91864fe311ab6344e4f",
+    "launch_sha256": "80603d76b6f2cc57d64d841c28c7c6edaf762586cc2ac2076e957c6c512b15d2"
+  },
+  "sleeper_binding": {
+    "executable_sha256": "cdba1e66b835f633a100843ba5f08d9289a506440b583160d657da88850f23c3",
+    "policy_sha256": "01578ad3bce10628903999d8001b57fdfd886fa0113e28b68248c416a208ff81",
+    "os_version": "macOS-27.2-arm64-arm-64bit-Mach-O:27.2",
+    "model_sha256": null,
+    "launch_sha256": "32b3a567fb43b9da0b7dd610b9ea25b9c28c84239595f9fe1077fbe8bec9aaaa"
+  },
+  "lifecycle_binding": {
+    "executable_sha256": "28b4108360068ccd3290a974a814bfd99e022328b2a286e9fbd28473d77a5742",
+    "policy_sha256": "d74f058c9e7b64245b1282395ae40ab3a86b6c962e6a95890a04e34b6de607e4",
+    "os_version": "macOS-27.2-arm64-arm-64bit-Mach-O:27.2",
+    "model_sha256": "3e4cb14174460404e7a233e531675303b2fbf7749c02f91864fe311ab6344e4f",
+    "launch_sha256": "3303db69bc7678f3c75cfe6963f03589e70e46596b2e8a64f905a2acf0bf25d0"
+  },
+  "probe_source_sha256": "e1dc5f50a465d9856c253839083439d70ef3162d5cb552ef3303353f3ea6bdcb",
+  "reason": "Experimental launcher; no production adapter or private disclosure authorization",
+  "build": {
+    "v": 1,
+    "source_sha256": "e459c1702a5c39c8b8186a4e116295461a402fefda398ad849c132a69ef217ef",
+    "instruction_header_sha256": "d2a102ddfdc6d72ce8e5fbd1a1af51ebeaa3dab4a8ae2f8d92cda89e3225013d",
+    "executable_sha256": "28b4108360068ccd3290a974a814bfd99e022328b2a286e9fbd28473d77a5742",
+    "headers": {
+      "ggml-alloc.h": "d114067f9099c4a0e2bbc0625c676d4894d9cf0ea27168ee072c7de0e71bb51d",
+      "ggml-backend.h": "31879e16308b7894f2156d34d0fb4fbf62e919c11799ebe656e5f9b2d2415052",
+      "ggml-cpu.h": "316279e004cdeb8e6ef78599acb602bf79a8abdf897fed9fd1914808c1518c6e",
+      "ggml-opt.h": "3586de1bc8a934b5c72339e2b6937b0641e8f149b512231e666f67de0736eea2",
+      "ggml.h": "b9d78326a718c78caadb2d64663026853f3995587bbce6faf1a35baf1057cbc1",
+      "gguf.h": "108cb431b4e2c04e1ff1f1f21a8588a019da7d1f24ceca610d0d1ff0e24769fa",
+      "llama.h": "c959c06ffe64453f92101420bcd152dae5874a7751232b84679bb637322580a0"
+    }
+  },
+  "revision": "236b2b99ff85fb3707096688fe4759984a79d6a8ca0c92148f1cbba56a59b004",
+  "host": [
+    "ProductName:\t\tmacOS",
+    "ProductVersion:\t\t27.2",
+    "BuildVersion:\t\t26B118",
+    "Python 3.15.2"
+  ],
+  "runtime_revision": "8b8de44c287ae2390adbb7a6d7e251f514602c43",
+  "runtime_digests": {
+    "libllama.dylib": "b5fa372e3174c3105c46993b0bbf6fb5dd54d339af5129cf568d5e28381f14ba",
+    "libllama.1.dylib": "b5fa372e3174c3105c46993b0bbf6fb5dd54d339af5129cf568d5e28381f14ba",
+    "libllama.1.1.1.dylib": "b5fa372e3174c3105c46993b0bbf6fb5dd54d339af5129cf568d5e28381f14ba",
+    "libggml.dylib": "14b43abc7a6473d102387af968c6c4b6e1c88385d0b12bcd2193e26bf13de7a0",
+    "libggml.1.dylib": "14b43abc7a6473d102387af968c6c4b6e1c88385d0b12bcd2193e26bf13de7a0",
+    "libggml.1.2.0.dylib": "14b43abc7a6473d102387af968c6c4b6e1c88385d0b12bcd2193e26bf13de7a0",
+    "libggml-base.dylib": "56b83f98461f4443e9f31bc751c1beee3b002add7e29cb5acbc50d6dd7ca224e",
+    "libggml-base.1.dylib": "56b83f98461f4443e9f31bc751c1beee3b002add7e29cb5acbc50d6dd7ca224e",
+    "libggml-base.1.2.0.dylib": "56b83f98461f4443e9f31bc751c1beee3b002add7e29cb5acbc50d6dd7ca224e",
+    "libggml-cpu.dylib": "566ffba0df45060b190879d52a74539176e451792cf18f9de546e56272b695bc",
+    "libggml-cpu.1.dylib": "566ffba0df45060b190879d52a74539176e451792cf18f9de546e56272b695bc",
+    "libggml-cpu.1.2.0.dylib": "566ffba0df45060b190879d52a74539176e451792cf18f9de546e56272b695bc"
+  },
+  "scope_note": "Paths, command lines and policy text omitted. Digests reflect actual local paths. Controlled non-loopback listener on the same Mac, two control connections and no others. No cross-host claim.",
+  "initial_failures": [
+    "Published bcfaf43 failed four native worker tests and synthetic inference. Darwin rejected the finite address-space limit.",
+    "After guardian repair dyld still denied the CPU library install-name aliases. Reproduced under the sandbox with a CPU-only build before adding alias metadata."
+  ]
+}

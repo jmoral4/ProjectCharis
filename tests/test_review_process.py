@@ -5,9 +5,10 @@ import tempfile
 import time
 import unittest
 from charis.client import call
-from tests.service_helpers import CoreProcess, cli
+from tests.service_helpers import CoreProcess, cli, requires_owner_socket
 
 
+@requires_owner_socket
 class ReviewProcessTests(unittest.TestCase):
     def test_killed_core_interrupts_queued_child_and_cli_explicit_retry_completes(self):
         with tempfile.TemporaryDirectory(prefix="charis-review-test-", dir="/tmp") as directory:

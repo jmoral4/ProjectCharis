@@ -2,6 +2,7 @@
 import codecs
 from contextlib import contextmanager, ExitStack
 import ctypes
+from ctypes import wintypes as W
 import hashlib
 import json
 import os
@@ -18,16 +19,23 @@ import time
 import uuid
 
 from .provider import MAX_MESSAGE_BYTES, OutputLimitExceeded, ProviderError, encode_request
+from .errors import StoreError
 from .wire import decode
 
 MODEL = "mistral-nemo:contained-cpu"
 WEIGHTS = "b559938ab7a0392fc9ea9675b82280f2a15669ec3e0e0fc491c9cb0a7681cf94"
 PREFIX = "windows-contained:"
 ENV = ("APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP", "USERPROFILE")
+LIBRARIES = ("libomp.dll", "ggml-base.dll", "ggml.dll", "ggml-cpu-x64.dll", "llama.dll")
+RUNTIME_FILES = ("worker.exe", "engine.exe", *LIBRARIES, "model.gguf", "policy")
 POLICY = {"argv": ["worker.exe", "--pipe", "<fresh-profile>"], "child": ["engine.exe"],
           "context": 8192, "tokens": 512, "threads": 4, "sampler": "greedy",
           "stdio": "framed stdin, stdout bytes, discarded stderr", "capabilities": [],
-          "job": "one process, kill-on-close", "runtime": "staged RX", "env": ENV}
+          "backend": "explicit ggml-cpu-x64; System32-only dependency search",
+          "prompt": "only fixed outer delimiters are tokenized as special",
+          "job": {"processes": 1, "kill_on_close": True, "die_on_unhandled_exception": True,
+                  "commit_bytes": 12 << 30, "user_cpu_seconds": 360, "ui_restrictions": "SDK UILIMIT_ALL"},
+          "runtime": "sealed RX, one disposable AppContainer per request", "env": ENV}
 
 
 def validate_endpoint(endpoint, model):
@@ -52,12 +60,15 @@ def os_build():
 
 
 def binding(files):
+    from . import windows_security
     if files.get("model.gguf") != WEIGHTS:
         raise ProviderError("Unexpected model digest")
     source = __loader__.get_data(__file__)
+    acl_source = windows_security.__loader__.get_data(windows_security.__file__)
     return {"runtime_files": files, "policy_sha256": fingerprint(POLICY),
             "os_version": os_build(), "environment_sha256": fingerprint(environment()),
-            "adapter_sha256": hashlib.sha256(source).hexdigest(), "model": MODEL}
+            "adapter_sha256": hashlib.sha256(source).hexdigest(),
+            "acl_helper_sha256": hashlib.sha256(acl_source).hexdigest(), "model": MODEL}
 
 
 def inspect(build, model):
@@ -69,20 +80,19 @@ def inspect(build, model):
 def source_files(build, model):
     files = {"worker.exe": build / "worker.exe", "engine.exe": build / "engine.exe",
              "model.gguf": model}
-    for path in (build / "cpu").glob("*.dll"):
-        if path.name in {"llama.dll", "ggml.dll", "ggml-base.dll", "libomp.dll"} or (
-                re.fullmatch(r"ggml-cpu-[a-zA-Z0-9_-]+\.dll", path.name)):
-            files[path.name] = path
-    if not {"llama.dll", "ggml.dll", "ggml-base.dll"} <= files.keys():
-        raise ProviderError("Incomplete CPU runtime")
+    files.update({name: build / "cpu" / name for name in LIBRARIES})
     return files
+
+
+def require_plain_file(path):
+    if path.is_symlink() or not path.is_file() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+        raise ProviderError("Unexpected runtime entry")
 
 
 def hash_files(files, cancel=None, stack=None):
     result = {}
     for name, path in files.items():
-        if path.is_symlink() or not path.is_file() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
-            raise ProviderError("Unexpected runtime entry")
+        require_plain_file(path)
         digest = hashlib.sha256()
         with ExitStack() as temporary:
             f = temporary.enter_context(path.open("rb")) if stack is None else stack.enter_context(locked(path))
@@ -94,59 +104,155 @@ def hash_files(files, cancel=None, stack=None):
     return result
 
 
+def open_handle(path, *, directory=False):
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
+    api.CreateFileW.restype = W.HANDLE
+    api.CloseHandle.argtypes = [W.HANDLE]
+    api.CloseHandle.restype = W.BOOL
+    # OPEN_REPARSE_POINT; directories also require BACKUP_SEMANTICS. Never share delete.
+    flags = 0x00200000 | (0x02000000 if directory else 0)
+    handle = api.CreateFileW(str(path), 0x80000000, 3 if directory else 1, None, 3, flags, None)
+    if handle == W.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return api, handle
+
+
+@contextmanager
+def pinned_directory(path):
+    api, handle = open_handle(path, directory=True)
+    try:
+        yield
+    finally:
+        api.CloseHandle(handle)
+
+
 @contextmanager
 def locked(path):
-    """Deny concurrent write/delete while checking and using each staged file."""
+    """Keep write/delete sharing denied from the first byte hashed until engine exit."""
     import msvcrt
-    api = ctypes.WinDLL("kernel32", use_last_error=True)
-    api.CreateFileW.restype = ctypes.c_void_p
-    handle = api.CreateFileW(str(path), 0x80000000, 1, None, 3, 0, None)
-    if handle == ctypes.c_void_p(-1).value:
-        raise ProviderError("Cannot lock runtime")
+    api, handle = open_handle(path)
     try:
         fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY | os.O_NOINHERIT)
     except BaseException:
-        api.CloseHandle(ctypes.c_void_p(handle))
+        api.CloseHandle(handle)
         raise
     with os.fdopen(fd, "rb") as stream:
         yield stream
 
 
 @contextmanager
-def profile(name):
-    api = ctypes.WinDLL("userenv")
-    sid = ctypes.c_void_p()
-    if api.CreateAppContainerProfile(name, name, name, None, 0, ctypes.byref(sid)):
-        raise ProviderError("Cannot create disposable AppContainer")
+def cleanup(action):
+    """Keep the original failure when cleanup also fails."""
     try:
         yield
+    except BaseException as primary:
+        try:
+            action()
+        except (OSError, StoreError, ProviderError) as secondary:
+            primary.add_note(f"Cleanup also failed: {secondary}")
+        raise
+    else:
+        action()
+
+
+@contextmanager
+def profile(name, invalidate):
+    from . import windows_security as security
+    api = ctypes.WinDLL("userenv", use_last_error=True)
+    advapi, kernel = security.api()
+    api.CreateAppContainerProfile.argtypes = [W.LPCWSTR, W.LPCWSTR, W.LPCWSTR, W.LPVOID,
+                                              W.DWORD, ctypes.POINTER(W.LPVOID)]
+    api.CreateAppContainerProfile.restype = W.LONG
+    api.DeleteAppContainerProfile.argtypes = [W.LPCWSTR]
+    api.DeleteAppContainerProfile.restype = W.LONG
+    advapi.FreeSid.argtypes = [W.LPVOID]
+    advapi.FreeSid.restype = W.LPVOID
+    sid = W.LPVOID()
+    hr = api.CreateAppContainerProfile(name, name, name, None, 0, ctypes.byref(sid))
+    if hr:
+        raise ProviderError(f"Cannot create disposable AppContainer: {hr:#x}")
+    def remove():
+        hr = api.DeleteAppContainerProfile(name)
+        if hr:
+            invalidate()
+            raise ProviderError(f"Cannot remove disposable AppContainer {name}: {hr:#x}")
+    with cleanup(remove):
+        try:
+            value = security.sid_string(sid, advapi, kernel)
+        finally:
+            advapi.FreeSid(sid)
+        if not re.fullmatch(r"S-1-15-2(-\d+){7}", value):
+            raise ProviderError("Invalid AppContainer SID")
+        yield value
+
+
+def runtime_acl(paths, sid=None, *, writable=False):
+    """Replace (never accumulate) access grants on the protected staging objects."""
+    from . import windows_security as security
+    advapi, kernel = security.api()
+    owner = security.user_sid(advapi, kernel)
+    acl = f"D:P(A;;{'FA' if writable else 'FRFX'};;;{owner})"
+    if sid:
+        acl += f"(A;;FRFX;;;{sid})"
+    descriptor, dacl = W.LPVOID(), W.LPVOID()
+    present, defaulted = W.BOOL(), W.BOOL()
+    convert = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [W.LPCWSTR, W.DWORD, ctypes.POINTER(W.LPVOID), W.LPVOID]
+    convert.restype = W.BOOL
+    get_acl = advapi.GetSecurityDescriptorDacl
+    get_acl.argtypes = [W.LPVOID, ctypes.POINTER(W.BOOL), ctypes.POINTER(W.LPVOID), ctypes.POINTER(W.BOOL)]
+    get_acl.restype = W.BOOL
+    set_acl = advapi.SetNamedSecurityInfoW
+    set_acl.argtypes = [W.LPWSTR, ctypes.c_int, W.DWORD, W.LPVOID, W.LPVOID, W.LPVOID, W.LPVOID]
+    set_acl.restype = W.DWORD
+    if not convert(acl, 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if (not get_acl(descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted))
+                or not present or not dacl):
+            raise ProviderError("Cannot construct staged runtime DACL")
+        for path in paths:
+            error = set_acl(str(path), 1, 0x80000004, None, None, dacl, None)
+            if error:
+                raise ctypes.WinError(error)
     finally:
-        ctypes.windll.advapi32.FreeSid(sid)
-        if api.DeleteAppContainerProfile(name):
-            raise ProviderError("Cannot remove disposable AppContainer")
+        kernel.LocalFree(descriptor)
 
 
 @contextmanager
 def managed(build, model, endpoint):
+    from . import windows_security as security
     validate_endpoint(endpoint, MODEL)
     files = source_files(build, model)
-    name = "Charis.Test." + uuid.uuid4().hex
-    with profile(name), tempfile.TemporaryDirectory(prefix="charis-contained-") as tmp:
-        runtime = Path(tmp) / "runtime"
-        runtime.mkdir()
+    runtime = Path(tempfile.gettempdir()) / ("charis-contained-" + uuid.uuid4().hex)
+    _, kernel = security.api()
+    kernel.GetDriveTypeW.argtypes = [W.LPCWSTR]
+    kernel.GetDriveTypeW.restype = W.UINT
+    if not runtime.is_absolute() or len(runtime.drive) != 2 or kernel.GetDriveTypeW(runtime.anchor) != 3:
+        raise ProviderError("Staging requires a local fixed disk")
+    with security.parent_handles(runtime), ExitStack() as stage:
+        security.create_directory(runtime)
+        stage.enter_context(cleanup(runtime.rmdir))
+        stage.enter_context(pinned_directory(runtime))
+        security.verify(runtime, directory=True)
+        def create(name):
+            path = runtime / name
+            fd = security.create_file(path)
+            stage.enter_context(cleanup(path.unlink))
+            return os.fdopen(fd, "wb")
         for file, original in files.items():
-            shutil.copyfile(original, runtime / file)
-        (runtime / "policy").write_bytes(json.dumps(POLICY, sort_keys=True).encode())
-        adapter = Contained(runtime, name, endpoint)
-        with adapter.verified(None):
-            sid = subprocess.check_output([runtime / "worker.exe", "--sid", name],
-                                          env=environment(), cwd=runtime, text=True, timeout=5).strip()
-            if not re.fullmatch(r"S-1-15-2(-\d+){7}", sid):
-                raise ProviderError("Invalid AppContainer SID")
-            subprocess.run([Path(os.environ["SystemRoot"]) / "System32/icacls.exe",
-                            runtime, "/grant", f"*{sid}:(OI)(CI)RX"], check=True,
-                           stdout=subprocess.DEVNULL, timeout=15)
-        yield adapter
+            require_plain_file(original)
+            with original.open("rb") as src, create(file) as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+        with create("policy") as policy:
+            policy.write(json.dumps(POLICY, sort_keys=True).encode())
+        with cleanup(lambda: runtime_acl([runtime], writable=True)):
+            adapter = Contained(runtime, endpoint)
+            runtime_acl(adapter.paths)
+            with adapter.verified(None):
+                pass
+            yield adapter
 
 
 def prompt(payload):
@@ -189,8 +295,12 @@ def answer(request, raw):
 
 
 class Contained:
-    def __init__(self, runtime, name, endpoint):
-        self.runtime, self.name, self.endpoint = runtime, name, endpoint
+    def __init__(self, runtime, endpoint):
+        self.runtime, self.endpoint = runtime, endpoint
+        self.paths = [runtime, *(runtime / name for name in RUNTIME_FILES)]
+        self.lock = threading.Lock()
+        self.active = None
+        self.usable = True
         self.snapshot = self.metadata()
 
     def metadata(self):
@@ -203,6 +313,8 @@ class Contained:
     def verified(self, cancel):
         with ExitStack() as stack:
             files = {p.name: p for p in self.runtime.iterdir()}
+            if set(files) != set(RUNTIME_FILES):
+                raise ProviderError("Unexpected staged runtime inventory")
             current = binding(hash_files(files, cancel, stack))
             if PREFIX + fingerprint(current) != self.endpoint:
                 raise ProviderError("Contained runtime binding changed")
@@ -210,19 +322,48 @@ class Contained:
 
     def inventory(self):
         # Cold-start capacity. A full digest check also runs before every launch.
-        return self.metadata() == self.snapshot, POLICY["context"]
+        return self.usable and self.metadata() == self.snapshot, POLICY["context"]
 
     def cancel(self, request_id):
-        # The per-request event is owned by Relay and observed during hashing and generation.
-        pass
+        with self.lock:
+            if self.active and self.active[0] == request_id:
+                self.active[1].set()
+
+    def invalidate(self):
+        self.usable = False
+
+    @contextmanager
+    def request_runtime(self, request_id, cancel):
+        with self.lock:
+            if self.active or not self.usable:
+                raise ProviderError("Contained runtime unavailable")
+            self.active = (request_id, cancel)
+        try:
+            with self.verified(cancel):
+                if cancel.is_set():
+                    raise ProviderError("Cancelled")
+                name = "Charis.Test." + uuid.uuid4().hex
+                with profile(name, self.invalidate) as sid:
+                    def revoke():
+                        try:
+                            runtime_acl(self.paths)
+                        except (OSError, StoreError, ProviderError):
+                            self.invalidate()
+                            raise
+                    with cleanup(revoke):
+                        runtime_acl(self.paths, sid)
+                        yield name
+        finally:
+            with self.lock:
+                self.active = None
 
     def complete(self, payload, *, model, cancel, on_chunk):
         validate_endpoint(self.endpoint, model)
         request, frame = prompt(payload)
-        with self.verified(cancel):
+        with self.request_runtime(request["request_id"], cancel) as name:
             if cancel.is_set():
                 raise ProviderError("Cancelled")
-            with subprocess.Popen([self.runtime / "worker.exe", "--pipe", self.name],
+            with subprocess.Popen([self.runtime / "worker.exe", "--pipe", name],
                                   cwd=self.runtime, env=environment(), stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   creationflags=subprocess.CREATE_NO_WINDOW) as host:
@@ -291,8 +432,10 @@ def collect(host, frame, cancel, on_chunk):
         code = host.wait(timeout=3)
         if code == 7:
             raise OutputLimitExceeded("Generation stopped at limit")
-        if code or cancel.is_set():
-            raise ProviderError("Contained generation failed")
+        if code:
+            raise ProviderError(f"Contained generation failed (exit {code})")
+        if cancel.is_set():
+            raise ProviderError("Cancelled")
         return bytes(data)
     except subprocess.TimeoutExpired:
         raise ProviderError("Engine did not exit") from None

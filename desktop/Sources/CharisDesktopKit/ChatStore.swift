@@ -3,8 +3,15 @@ import Foundation
 
 @MainActor
 public final class ChatStore: ObservableObject {
+    package struct Cancellation: Identifiable {
+        package let id = UUID()
+        let store: String
+        let task: Int64
+    }
+    @Published package var cancellation: Cancellation?
     @Published public var chats: [ChatSummary] = []
     @Published public var providers: [ProviderInfo] = []
+    @Published public private(set) var fixtures: [DemoFixture] = []
     @Published public var selectedId: Int64?
     @Published public var ledgers: [Int64: EventLedger] = [:]
     @Published public var details: [Int64: JSONValue] = [:]
@@ -27,7 +34,8 @@ public final class ChatStore: ObservableObject {
     @Published public var stateDirectory: String
     private var client: any CoreTransport
     private var refreshing = false
-    private var storeId: String?
+    private var waitingAction: CheckedContinuation<Void, Never>?
+    public private(set) var storeId: String?
     private var generation = 0
     private var draftRevision = 0
     private var savedDrafts: [String: [Int64: String]] = [:]
@@ -43,6 +51,21 @@ public final class ChatStore: ObservableObject {
     public var selectedDevice: String {
         selected?.device ?? providers.first(where: { $0.provider == newProvider })?.device ?? "local"
     }
+    public var selectedPlacement: ProviderInfo? {
+        guard let selected else { return providers.first { $0.provider == newProvider } }
+        return providers.first { $0.provider == selected.provider && $0.model == selected.model && $0.device == selected.device }
+    }
+    public func canPlaceMain(_ provider: ProviderInfo) -> Bool {
+        let role = selected?.parentTaskId != nil ? "reviewer" : review["settings"]["provider"].string != nil ? "main" : "answer"
+        return provider.supports(role) && (!provider.syntheticOnly || selected?.mode == "synthetic")
+    }
+    public var reviewerOptions: [ProviderInfo] {
+        providers.filter { $0.supports("reviewer") && (!$0.syntheticOnly || selected?.mode == "synthetic") }
+    }
+    public var readyForChat: Bool {
+        guard let placement = selectedPlacement else { return false }
+        return placement.ready && canPlaceMain(placement)
+    }
     public var deviceOptions: [ProviderInfo] {
         var seen = Set<String>()
         return providers.filter { seen.insert($0.device).inserted }
@@ -51,6 +74,10 @@ public final class ChatStore: ObservableObject {
     public var lines: [TranscriptLine] {
         guard let selected else { return [] }
         return ledgers[selected.id]?.transcript(activeRequest: selected.lifecycleState == "running" ? selected.activeRequestId : nil) ?? []
+    }
+    public var selectedFixture: DemoFixture? {
+        guard let id = selectedId, let fixtureId = details[id]?["session"]["fixture_id"].string else { return nil }
+        return fixtures.first { $0.id == fixtureId }
     }
     public var pending: [JSONValue] {
         guard let id = selectedId, case .array(let rows) = details[id]?["queue"] else { return [] }
@@ -61,14 +88,21 @@ public final class ChatStore: ObservableObject {
         set { drafts[selectedId ?? 0] = newValue }
     }
     public func newChat() { selectedId = nil; error = nil }
+    private func clearWorkspaceControls() {
+        cancellation = nil
+        reviewerSheet = false; reviewContextExpanded = false
+        reviewExcerpt = ""; reviewCriteria = ""; mainInstructions = ""; reviewerInstructions = ""
+        reviewerProvider = "scripted-b"; newProvider = "scripted"
+        error = nil
+    }
     public func reconnect(client replacement: (any CoreTransport)? = nil) {
         guard !busy else { return }
         generation += 1
-        reviewerSheet = false; reviewExcerpt = ""; reviewCriteria = ""; mainInstructions = ""; reviewerInstructions = ""
+        clearWorkspaceControls()
         client = replacement ?? CoreClient(stateDirectory: stateDirectory)
         if let storeId { savedDrafts[storeId] = drafts }
         drafts = [:]
-        storeId = nil; ledgers = [:]; details = [:]; chats = []; selectedId = nil
+        storeId = nil; ledgers = [:]; details = [:]; chats = []; providers = []; fixtures = []; selectedId = nil
         connected = false
     }
     public func poll() async {
@@ -78,17 +112,19 @@ public final class ChatStore: ObservableObject {
         }
     }
     public func refresh() async {
-        guard !refreshing else { return }
-        refreshing = true; defer { refreshing = false }
+        guard !refreshing, !busy else { return }
+        refreshing = true
+        defer { refreshing = false; waitingAction?.resume(); waitingAction = nil }
         let connection = client, epoch = generation
         do {
             let ping = try await connection.call("ping", [:])
             guard epoch == generation else { return }
-            guard let identity = ping["store_id"].string else { throw CoreError("Core did not return a store identity.") }
+            guard let identity = ping["store_id"].string, !identity.isEmpty else { throw CoreError("Core did not return a store identity.") }
             if storeId != identity {
                 if let storeId {
                     savedDrafts[storeId] = drafts
-                    ledgers = [:]; details = [:]; selectedId = nil; drafts = [:]
+                    ledgers = [:]; details = [:]; selectedId = nil; drafts = [:]; fixtures = []
+                    providers = []; chats = []; clearWorkspaceControls(); connected = false
                 }
                 if let restored = savedDrafts.removeValue(forKey: identity) { drafts = restored }
             }
@@ -96,6 +132,11 @@ public final class ChatStore: ObservableObject {
             let freshChats = try await connection.call("status", [:]).decode([ChatSummary].self)
             let freshProviders = try await connection.call("inventory", [:]).decode([ProviderInfo].self)
             guard epoch == generation else { return }
+            if fixtures.isEmpty {
+                let catalog = try await connection.call("fixtures", [:]).decode([DemoFixture].self)
+                guard epoch == generation else { return }
+                fixtures = catalog
+            }
             chats = freshChats; providers = freshProviders
             if !connected { error = nil }
             connected = true
@@ -105,11 +146,12 @@ public final class ChatStore: ObservableObject {
                 guard epoch == generation else { return }
                 details[id] = detail
                 for _ in 0..<100 {
-                    var ledger = ledgers[id] ?? EventLedger()
-                    let page = try await connection.call("events", ["task_id": .int(id), "after": .int(ledger.cursor), "limit": .int(20)]).decode(EventPage.self)
+                    let cursor = ledgers[id]?.cursor ?? 0
+                    if cursor >= selected.historyCursor { break }
+                    let page = try await connection.call("events", ["task_id": .int(id), "after": .int(cursor), "limit": .int(20)]).decode(EventPage.self)
                     guard epoch == generation else { return }
-                    try ledger.append(page, taskId: id, sessionId: selected.sessionId)
-                    ledgers[id] = ledger
+                    guard page.cursor > cursor else { throw CoreError("Core history did not advance.") }
+                    try ledgers[id, default: EventLedger()].append(page, taskId: id, sessionId: selected.sessionId)
                     if !page.hasMore { break }
                 }
             }
@@ -122,9 +164,18 @@ public final class ChatStore: ObservableObject {
     private func action(_ body: () async throws -> Void) async {
         guard !busy else { return }
         busy = true; error = nil
-        do { try await body() } catch { self.error = error.localizedDescription }
+        let expectedStore = storeId, expectedChat = selectedId
+        if refreshing { await withCheckedContinuation { waitingAction = $0 } }
+        var failure: String?
+        do {
+            guard connected, expectedStore != nil, storeId == expectedStore, selectedId == expectedChat else {
+                throw CoreError("The connection or selected chat changed. Inspect it before retrying.")
+            }
+            try await body()
+        } catch { failure = error.localizedDescription }
         busy = false
         await refresh()
+        if let failure { error = failure }
     }
     private func executionArgs(_ id: Int64, provider: String?) -> [String: JSONValue] {
         var args: [String: JSONValue] = ["task_id": .int(id)]
@@ -140,6 +191,7 @@ public final class ChatStore: ObservableObject {
     }
     public func send() async {
         let text = draft, id = selectedId, provider = newProvider
+        let placement = selectedPlacement
         let revision = draftRevision, identity = storeId
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         await action {
@@ -147,14 +199,16 @@ public final class ChatStore: ObservableObject {
                 _ = try await submit("ask", executionArgs(id, provider: selected?.provider).merging(["question": .string(text)]) { _, new in new })
                 if storeId == identity && draftRevision == revision { drafts[id] = "" }
             } else {
+                guard let placement, placement.provider == provider,
+                      providers.contains(where: { $0.provider == provider && $0.model == placement.model && $0.device == placement.device && $0.ready && canPlaceMain($0) }) else {
+                    throw CoreError("The selected model or device is unavailable. Choose a placement before sending.")
+                }
                 let result = try await client.call("new", ["objective": .string(text)])
                 guard let created = result.integer else { throw CoreError("Core did not return a chat ID.") }
                 guard storeId == identity else { return }
                 selectedId = created
                 if draftRevision == revision { drafts[0] = "" }
-                if provider != "scripted", let entry = providers.first(where: { $0.provider == provider }) {
-                    _ = try await client.call("configure", ["task_id": .int(created), "provider": .string(entry.provider), "model": .string(entry.model), "device": .string(entry.device)])
-                }
+                _ = try await client.call("configure", ["task_id": .int(created), "provider": .string(provider), "model": .string(placement.model), "device": .string(placement.device)])
                 _ = try await submit("run", executionArgs(created, provider: provider))
             }
         }
@@ -172,7 +226,7 @@ public final class ChatStore: ObservableObject {
         }
     }
     public func configureDevice(_ device: String) async {
-        let options = providers.filter { $0.device == device && (!$0.syntheticOnly || selected?.mode == "synthetic") }
+        let options = providers.filter { $0.device == device && canPlaceMain($0) }
         guard let entry = options.first(where: { $0.model == selected?.model }) ?? options.first else { return }
         if selectedId == nil { newProvider = entry.provider } else { await configure(entry.provider) }
     }
@@ -208,6 +262,14 @@ public final class ChatStore: ObservableObject {
             _ = try await submit(chat.canResume ? "resume" : "run", args)
         }
     }
+    package func requestCancellation() {
+        guard connected, !busy, let storeId, let selectedId else { return }
+        cancellation = Cancellation(store: storeId, task: selectedId)
+    }
+    package func confirmCancellation(_ shown: Cancellation) async {
+        guard storeId == shown.store, selectedId == shown.task else { return }
+        await cancel()
+    }
     public func cancel() async {
         guard let id = selectedId else { return }
         await action { _ = try await client.call("cancel", ["task_id": .int(id)]) }
@@ -222,5 +284,8 @@ public final class ChatStore: ObservableObject {
     }
     public func retryQueue(_ id: Int64) async {
         await action { _ = try await submit("retry_queue", ["queue_id": .int(id)]) }
+    }
+    public func withdrawQueue(_ id: Int64) async {
+        await action { _ = try await client.call("withdraw_queue", ["queue_id": .int(id)]) }
     }
 }

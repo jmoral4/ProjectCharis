@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <werapi.h>
 #else
 #include <unistd.h>
 #include <cerrno>
@@ -9,7 +10,9 @@
 #endif
 #include <algorithm>
 #include <cstdint>
+#include <string>
 #include <vector>
+#include "instruction.h"
 #include "llama.h"
 
 // Single-turn CPU process. No command line, model-selected paths or tool API.
@@ -31,6 +34,12 @@ template<typename F> static F symbol(HMODULE module, const char* name) {
     return reinterpret_cast<F>(address);
 }
 
+static HMODULE staged(const std::wstring& directory, const wchar_t* name) {
+    auto module = LoadLibraryExW((directory + name).c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) ExitProcess(3);
+    return module;
+}
+
 #else
 static void transfer(int fd, void* data, uint32_t size, bool writing) {
     auto p = static_cast<char*>(data);
@@ -46,6 +55,8 @@ static void transfer(int fd, void* data, uint32_t size, bool writing) {
 
 int main() {
 #ifdef _WIN32
+    if (WerSetFlags(WER_FAULT_REPORTING_NO_UI | WER_FAULT_REPORTING_FLAG_NOHEAP |
+                    WER_FAULT_REPORTING_FLAG_NO_HEAP_ON_QUEUE) != S_OK) return 3;
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     if (GetFileType(input) != FILE_TYPE_PIPE || GetFileType(output) != FILE_TYPE_PIPE) return 2;
@@ -62,12 +73,24 @@ int main() {
     transfer(input, prompt.data(), length, false);
 
 #ifdef _WIN32
-    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
-                                  LOAD_LIBRARY_SEARCH_SYSTEM32)) return 3;
-    auto ggml = LoadLibraryW(L"ggml.dll");
-    auto llama = LoadLibraryW(L"llama.dll");
-    if (!ggml || !llama) return 3;
-    symbol<decltype(&ggml_backend_load_all_from_path)>(ggml, "ggml_backend_load_all_from_path")(".");
+    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return 3;
+    wchar_t image[MAX_PATH];
+    DWORD size = GetModuleFileNameW(nullptr, image, MAX_PATH);
+    if (!size || size >= MAX_PATH) return 3;
+    std::wstring directory(image, size);
+    auto separator = directory.rfind(L'\\');
+    if (separator == std::wstring::npos) return 3;
+    directory.resize(separator + 1);
+    // Load the bound dependency closure in order. Other imports resolve in System32,
+    // not in the working or application directory. Never discover plugins by glob.
+    staged(directory, L"libomp.dll");
+    staged(directory, L"ggml-base.dll");
+    auto ggml = staged(directory, L"ggml.dll");
+    auto cpu = staged(directory, L"ggml-cpu-x64.dll");
+    auto llama = staged(directory, L"llama.dll");
+    auto reg = symbol<decltype(&ggml_backend_cpu_reg)>(cpu, "ggml_backend_cpu_reg")();
+    if (!reg) return 3;
+    symbol<decltype(&ggml_backend_register)>(ggml, "ggml_backend_register")(reg);
 #define API(name) auto name = symbol<decltype(&::llama_##name)>(llama, "llama_" #name)
 #else
     // Link the pinned CPU backend directly on POSIX.
@@ -87,30 +110,34 @@ int main() {
     API(decode);
     API(sampler_sample);
     API(vocab_is_eog);
+    API(vocab_bos);
+    API(vocab_get_attr);
     API(token_to_piece);
     backend_init();
     auto mp = model_default_params();
-#ifndef _WIN32
     ggml_backend_dev_t cpu_only[] = {nullptr};
     mp.devices = cpu_only;
-#endif
     mp.n_gpu_layers = 0;
     auto model = model_load_from_file("model.gguf", mp);
     if (!model) return 4;
     auto vocab = model_get_vocab(model);
     constexpr int context = 8192, limit = 512;
     std::vector<llama_token> tokens(context - limit);
-    int n = tokenize(vocab, prompt.data(), length, tokens.data(),
-                     static_cast<int>(tokens.size()), true, true);
-    if (n <= 0 || n > static_cast<int>(tokens.size())) return 5;
+    auto bos = vocab_bos(vocab);
+    int n = instruction_tokens(std::string_view(prompt.data(), length), tokens,
+        [&](std::string_view segment, llama_token* dest, int remaining, bool add_bos, bool special) {
+            return tokenize(vocab, segment.data(), static_cast<int>(segment.size()), dest, remaining, add_bos, special);
+        }, [&](llama_token token) {
+            return token == bos || vocab_is_eog(vocab, token) ||
+                   (vocab_get_attr(vocab, token) & (LLAMA_TOKEN_ATTR_CONTROL | LLAMA_TOKEN_ATTR_USER_DEFINED));
+        });
+    if (!n) return 5;
     auto cp = context_default_params();
     cp.n_ctx = context;
     cp.n_batch = 512;
     cp.n_threads = cp.n_threads_batch = 4;
-#ifndef _WIN32
     cp.offload_kqv = false;
     cp.op_offload = false;
-#endif
     auto ctx = init_from_model(model, cp);
     auto sampler = sampler_init_greedy();
     if (!ctx || !sampler) return 4;

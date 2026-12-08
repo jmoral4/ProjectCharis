@@ -8,7 +8,8 @@ import json
 import time
 import uuid
 
-from .provider import (InvalidReply, MAX_EXCERPT_BYTES, SCRIPT_SCENARIOS,
+from .errors import CapacityExceeded
+from .provider import (InvalidReply, MAX_EXCERPT_BYTES, ProviderError, SCRIPT_SCENARIOS,
                        ScriptedProvider, encode_request, validate_answer)
 from .store import StoreError, validate_objective
 from .reviews import ReviewFlow
@@ -17,6 +18,14 @@ from .reviews import ReviewFlow
 TURN_CALLS = 12
 TURN_SECONDS = 300
 CALL_SECONDS = 90
+
+
+def _request_body(request_id, objective, question, checkpoint):
+    # On a first turn the objective is already the complete input. Keep the
+    # durable turn text intact, but don't send the same bytes twice.
+    return {"v": 1, "request_id": request_id, "objective": objective,
+            "input": "" if checkpoint is None and question == objective else question,
+            "checkpoint": checkpoint}
 
 
 class Core(ReviewFlow):
@@ -30,6 +39,13 @@ class Core(ReviewFlow):
         self.recover()
 
     def new(self, objective):
+        validate_objective(objective)
+        try:
+            # UUID hex IDs have a fixed wire length. Check the actual escaped
+            # envelope before persisting a chat that cannot dispatch even once.
+            encode_request(_request_body("0" * 32, objective, objective, None))
+        except ValueError:
+            raise StoreError("Shorten the objective: its first request exceeds the 64 KiB envelope limit.") from None
         return self.store.new(objective)
 
     def show(self, task_id):
@@ -41,11 +57,13 @@ class Core(ReviewFlow):
         rows = self.db.execute(
             """SELECT t.id, t.session_id, t.state, t.revision, t.active_turn_id,
                       t.checkpoint_event_id, t.parent_task_id, t.parent_turn_id,
-                      coalesce((SELECT remaining_calls FROM turns WHERE id=t.parent_turn_id),u.remaining_calls) AS remaining_calls, u.deadline,
+                      coalesce(p.remaining_calls,u.remaining_calls) AS remaining_calls,
+                      coalesce(p.deadline,u.deadline) AS deadline,
                       u.active_request_id, s.history_cursor, s.provider, s.model, s.device, s.title, s.mode,
                       (SELECT count(*) FROM queue_items q WHERE q.task_id=t.id AND q.state='pending') AS queued_count
                FROM tasks t JOIN sessions s ON s.id = t.session_id
                LEFT JOIN turns u ON u.id = t.active_turn_id
+               LEFT JOIN turns p ON p.id = t.parent_turn_id
                WHERE (? IS NULL OR t.id = ?) ORDER BY t.id""", (task_id, task_id),
         ).fetchall()
         result = [dict(row) for row in rows]
@@ -64,6 +82,7 @@ class Core(ReviewFlow):
 
     def configure(self, task_id, provider, model, device):
         with self.store._transaction():
+            self.store.check_capacity()
             task = self.store.task(task_id)
             if task["parent_task_id"] or task["state"] in ("running", "blocked", "completed", "cancelled") or self.db.execute(
                     "SELECT 1 FROM queue_items WHERE task_id=? AND state='pending'", (task_id,)).fetchone():
@@ -115,6 +134,16 @@ class Core(ReviewFlow):
             raise StoreError("Queue entry not found.")
         return {"queue": dict(row), "task": self.status(row["task_id"])}
 
+    def withdraw_queue(self, queue_id):
+        with self.store._transaction():
+            row = self.db.execute("""UPDATE queue_items SET state='cancelled',reason='owner_withdrew'
+                WHERE id=? AND command='ask' AND state='pending' RETURNING task_id""", (queue_id,)).fetchone()
+            if row is None:
+                raise StoreError("Only a pending follow-up can be withdrawn.")
+            self.store.event(row["task_id"], "queue_withdrawn", {"queue_id": queue_id},
+                             origin="owner", reason="owner_withdrew")
+        return self.queue_status(queue_id)
+
     def fail_queue(self, queue_id, reason):
         with self.store._transaction():
             row = self.queue_status(queue_id)["queue"]
@@ -137,13 +166,14 @@ class Core(ReviewFlow):
         return {"session_id": task["session_id"], "events": events,
                 "cursor": events[-1]["sequence"] if events else after, "has_more": len(rows) > limit}
 
-    def prepare(self, task_id, command, *, question=None, new_turn=False, script="answer", queue_id=None):
+    def prepare(self, task_id, command, *, question=None, new_turn=False, script="answer", queue_id=None, preflight=None):
         """Commit dispatch before the service schedules any provider work."""
         if command not in ("run", "ask", "resume"):
             raise StoreError("Unknown execution command.")
         if command == "ask":
             validate_objective(question)
-        return self._prepare(task_id, command, question=question, new_turn=new_turn, script=script, queue_id=queue_id)
+        return self._prepare(task_id, command, question=question, new_turn=new_turn, script=script,
+                             queue_id=queue_id, preflight=preflight)
 
     def fail_request(self, request_id, reason, status):
         self._fail(request_id, reason, status)
@@ -195,7 +225,7 @@ class Core(ReviewFlow):
                 "text": raw[:MAX_EXCERPT_BYTES].decode("utf-8", errors="ignore"),
                 "truncated": len(raw) > MAX_EXCERPT_BYTES}
 
-    def _prepare(self, task_id, command, *, question=None, new_turn=False, script="answer", queue_id=None):
+    def _prepare(self, task_id, command, *, question=None, new_turn=False, script="answer", queue_id=None, preflight=None):
         if script not in SCRIPT_SCENARIOS:
             raise StoreError("Unknown scripted scenario.")
         now = self.clock()
@@ -238,11 +268,13 @@ class Core(ReviewFlow):
                 self.store.event(task_id, "resumed", {}, origin=command_origin, turn_id=turn["id"], operation="resume")
             request_id = uuid.uuid4().hex
             checkpoint = self._checkpoint(task)
-            payload_value = {"v": 1, "request_id": request_id, "objective": task["objective"], "input": question, "checkpoint": checkpoint}
+            payload_value = _request_body(request_id, task["objective"], question, checkpoint)
             extra_refs = self.review_work(task, turn, payload_value)
             try:
                 payload = encode_request(payload_value)
-            except ValueError:
+                if preflight:
+                    preflight(session["provider"], session["model"], payload)
+            except (ValueError, ProviderError):
                 raise StoreError("Request exceeds the 64 KiB envelope limit; no work was dispatched.") from None
             refs = ([payload_value["checkpoint"]["ref"]] if payload_value["checkpoint"] else []) + extra_refs
             revision = task["revision"] + 1
@@ -350,6 +382,8 @@ class Core(ReviewFlow):
                     accepted = True
                 except InvalidReply:
                     self._pause(request, "invalid_delegation", "rejected")
+                except CapacityExceeded:
+                    self._pause(request, "store_capacity", "failed")
             else:
                 event_id = self.store.event(
                     request["task_id"], "answered", {"text": answer["text"], "refs": answer["refs"], **({"review_status": answer["review_status"]} if "review_status" in answer else {})},
@@ -382,12 +416,18 @@ class Core(ReviewFlow):
                 return False
             if sequence != request["stream_sequence"] + 1 or sequence > 4096 or request["stream_bytes"] + size > 65536:
                 raise StoreError("Stream limit or sequence violation.")
+            try:
+                self.store.check_capacity()
+            except CapacityExceeded:
+                self._pause(request, "store_capacity", "failed")
+                return False
             self.db.execute("UPDATE requests SET stream_sequence=?, stream_bytes=stream_bytes+? WHERE id=?", (sequence, size, request_id))
             self.store.event(request["task_id"], "stream", {"text": text, "sequence": sequence, "provisional": True},
                              origin="provider", turn_id=request["turn_id"], request_id=request_id, reason="provisional_chunk")
         return True
 
     def cancel(self, task_id):
+        self.expire_reviews()
         child = self.review_child(task_id)
         if child and child["state"] not in ("completed", "skipped", "cancelled"):
             self.review_action(child["parent_task_id"], child["id"], child["revision"], "skip")

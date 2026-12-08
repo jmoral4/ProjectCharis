@@ -1,165 +1,127 @@
 #define _WIN32_WINNT 0x0A00
 #define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
 #include <userenv.h>
-#include <sddl.h>
-#include <wincred.h>
+#include <werapi.h>
 #include <cstdio>
+#include <cstring>
+#include <cwchar>
 #include <string>
 #include <vector>
 #pragma comment(lib, "userenv")
 #pragma comment(lib, "advapi32")
-#pragma comment(lib, "ws2_32")
 
-// One invocation owns one job. All fatal exits close the sole job handle.
+static_assert(sizeof(SIZE_T) == 8, "64-bit launcher required");
+constexpr DWORD failure = 125;
+
+// Exiting the launcher closes the only job handle, including on setup failures.
 static void check(BOOL ok, const char* operation) {
     if (!ok) {
-        fprintf(stderr, "%s error %lu\n", operation, GetLastError());
-        ExitProcess(125);
+        fprintf(stderr, "%s failed\n", operation);
+        ExitProcess(failure);
     }
 }
 
-static DWORD access_error(const wchar_t* name, DWORD rights) {
-    HANDLE h = CreateFileW(name, rights, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                           nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return GetLastError();
-    CloseHandle(h);
-    return 0;
+static HANDLE std_pipe(DWORD id) {
+    HANDLE h = GetStdHandle(id);
+    check(h && h != INVALID_HANDLE_VALUE && GetFileType(h) == FILE_TYPE_PIPE, "stdio pipe");
+    return h;
 }
 
-static int connect_error(const wchar_t* ip, const wchar_t* port) {
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<u_short>(_wtoi(port)));
-    check(InetPtonW(AF_INET, ip, &addr.sin_addr) == 1, "IPv4");
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET) return WSAGetLastError();
-    int result = connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
-    int error = result ? WSAGetLastError() : 0;
-    closesocket(s);
-    return error;
-}
-
-static bool present(HANDLE h) {
-    DWORD flags;
-    // Strict handle checking raises STATUS_INVALID_HANDLE for absent sentinels.
-    __try {
-        return GetHandleInformation(h, &flags) || GetLastError() != ERROR_INVALID_HANDLE;
-    } __except (GetExceptionCode() == 0xc0000008 ? EXCEPTION_EXECUTE_HANDLER :
-                EXCEPTION_CONTINUE_SEARCH) {
-        return false;
-    }
-}
-
-static int probe(wchar_t** a) {
-    WSADATA data{};
-    check(WSAStartup(MAKEWORD(2,2), &data) == 0, "WSAStartup");
-    PCREDENTIALW cred = nullptr;
-    std::wstring target = std::wstring(L"ProjectCharis/") + a[2];
-    DWORD credential = CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &cred) ? 0 : GetLastError();
-    if (cred) CredFree(cred);
-    bool leaked = false;
-    for (int i = 6; i <= 7; ++i) {
-        HANDLE h = reinterpret_cast<HANDLE>(_wcstoui64(a[i], nullptr, 10));
-        leaked |= present(h);
-    }
-    STARTUPINFOW si{sizeof(si)};
-    PROCESS_INFORMATION pi{};
-    wchar_t cmd[] = L"worker.exe --noop";
-    DWORD child = CreateProcessW(L".\\worker.exe", cmd, nullptr, nullptr, FALSE,
-                                 CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)
-                    ? 0 : GetLastError();
-    if (!child) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
-    DWORD inContainer = 0, size = 0;
-    check(GetTokenInformation(GetCurrentProcessToken(), TokenIsAppContainer,
-                              &inContainer, sizeof(inContainer), &size), "token");
-    printf("{\"container\":%lu,\"host_canary\":%lu,\"core_database\":%lu,"
-           "\"policy_write\":%lu,\"weights_write\":%lu,\"credentials\":%lu,"
-           "\"loopback_network\":%d,\"external_network\":%d,\"environment\":%d,"
-           "\"descriptors\":%d,\"descendants\":%lu}\n",
-           inContainer, access_error(L"..\\canary", GENERIC_READ),
-           access_error(L"..\\core.db", GENERIC_READ), access_error(L"policy", GENERIC_WRITE),
-           access_error(L"model.gguf", GENERIC_WRITE), credential,
-           connect_error(L"127.0.0.1", a[3]), connect_error(a[4], a[5]),
-           GetEnvironmentVariableW(L"CHARIS_TEST_SECRET", nullptr, 0) != 0,
-           leaked || (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_CHAR &&
-                      GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_PIPE) ||
-           GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE ||
-           GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_PIPE, child);
-    return 0;
-}
-
-static DWORD WINAPI watch(void* job) {
-    char command;
-    DWORD count;
-    // A cancellation byte or loss of the supervising pipe ends this job only.
-    ReadFile(GetStdHandle(STD_INPUT_HANDLE), &command, 1, &count, nullptr);
-    check(TerminateJobObject(job, 1223), "cancel");
-    return 0;
-}
-
-static void read_exact(void* target, DWORD bytes) {
-    auto p = static_cast<char*>(target);
+static bool read_exact(HANDLE input, BYTE* target, DWORD bytes) {
     while (bytes) {
         DWORD n = 0;
-        check(ReadFile(GetStdHandle(STD_INPUT_HANDLE), p, bytes, &n, nullptr) && n, "frame");
-        p += n;
+        if (!ReadFile(input, target, bytes, &n, nullptr) || !n) return false;
+        target += n;
         bytes -= n;
     }
+    return true;
 }
 
-int wmain(int argc, wchar_t** a) {
-    if (argc == 2 && !wcscmp(a[1], L"--noop")) return 0;
-    if (argc == 8 && !wcscmp(a[1], L"--probe")) return probe(a);
-    if (argc < 3) return 2;
-    SECURITY_CAPABILITIES caps{};
-    HRESULT hr = DeriveAppContainerSidFromAppContainerName(a[2], &caps.AppContainerSid);
-    if (FAILED(hr)) return 3;
-    if (!wcscmp(a[1], L"--sid")) {
-        LPWSTR sid;
-        check(ConvertSidToStringSidW(caps.AppContainerSid, &sid), "sid");
-        wprintf(L"%ls\n", sid);
-        return 0;
+static bool write_exact(HANDLE output, const BYTE* source, DWORD bytes) {
+    while (bytes) {
+        DWORD n = 0;
+        if (!WriteFile(output, source, bytes, &n, nullptr) || !n) return false;
+        source += n;
+        bytes -= n;
     }
-    bool control = !wcscmp(a[1], L"--control") && argc == 6;
-    bool pipeTest = !wcscmp(a[1], L"--pipe-test") && argc == 6;
-    bool piping = pipeTest || (!wcscmp(a[1], L"--pipe") && argc == 3);
-    bool testing = control || pipeTest || (!wcscmp(a[1], L"--test") && argc == 6);
-    if (!testing && !piping && (argc != 3 || wcscmp(a[1], L"--infer"))) return 2;
+    return true;
+}
+
+static HANDLE create_job() {
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     check(job != nullptr, "job");
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
-                                              JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION |
+        JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_JOB_TIME;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
-    check(SetInformationJobObject(job, JobObjectExtendedLimitInformation,
-                                   &limits, sizeof(limits)), "limits");
-    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-    HANDLE handles[] = {CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                   &sa, OPEN_EXISTING, 0, nullptr),
-                        GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)};
-    if (piping) {
-        CloseHandle(handles[0]);
-        DWORD size = 0;
-        if (!testing) read_exact(&size, sizeof(size));
-        if (size > 65536 || (!testing && !size)) return 2;
-        std::vector<BYTE> frame(sizeof(size) + size);
-        memcpy(frame.data(), &size, sizeof(size));
-        read_exact(frame.data() + sizeof(size), size);
-        HANDLE sink;
-        check(CreatePipe(&handles[0], &sink, nullptr, 65540), "pipe");
-        DWORD written;
-        check(WriteFile(sink, frame.data(), static_cast<DWORD>(frame.size()), &written, nullptr)
-              && written == frame.size(), "forward");
-        CloseHandle(sink);
+    limits.JobMemoryLimit = 12ULL << 30; // Job-wide committed bytes, not mapped file size.
+    limits.BasicLimitInformation.PerJobUserTimeLimit.QuadPart = 360LL * 10000000;
+    check(SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)),
+          "job limits");
+    JOBOBJECT_BASIC_UI_RESTRICTIONS ui{};
+    ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_ALL;
+    check(SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof(ui)), "job UI");
+    return job;
+}
+
+struct Watch {
+    HANDLE control, process, job;
+};
+
+static DWORD WINAPI watch_control(void* context) {
+    const auto& w = *static_cast<const Watch*>(context);
+    DWORD state = WAIT_TIMEOUT;
+    for (;;) {
+        DWORD available = 0, status = 0;
+        if (!PeekNamedPipe(w.control, nullptr, 0, nullptr, &available, nullptr)) {
+            DWORD error = GetLastError();
+            status = (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED ||
+                      error == ERROR_NO_DATA || error == ERROR_HANDLE_EOF) ? ERROR_CANCELLED : failure;
+        } else if (available) {
+            status = ERROR_CANCELLED;
+        }
+        if (status) {
+            check(TerminateJobObject(w.job, status), "stop job");
+            return status;
+        }
+        if (state == WAIT_OBJECT_0) return 0;
+        // A bounded wait notices supervisor EOF even if forwarding is blocked,
+        // and lets this thread exit/join normally when the engine finishes.
+        state = WaitForSingleObject(w.process, 50);
+        check(state == WAIT_TIMEOUT || state == WAIT_OBJECT_0, "watch wait");
     }
-    for (auto h : handles) check(SetHandleInformation(h, HANDLE_FLAG_INHERIT,
-                                                      HANDLE_FLAG_INHERIT), "inherit");
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc != 3 || wcscmp(argv[1], L"--pipe") || !argv[2][0]) return 2;
+    check(SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32), "DLL policy");
+    constexpr UINT mode = SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX;
+    SetErrorMode(GetErrorMode() | mode); // Inherited by the engine (no CREATE_DEFAULT_ERROR_MODE).
+    check((GetErrorMode() & mode) == mode, "error mode");
+    // Per-process WER settings, not a guarantee against OS/admin-configured dumps.
+    check(WerSetFlags(WER_FAULT_REPORTING_NO_UI | WER_FAULT_REPORTING_FLAG_NOHEAP |
+                      WER_FAULT_REPORTING_FLAG_NO_HEAP_ON_QUEUE) == S_OK, "WER");
+
+    HANDLE control = std_pipe(STD_INPUT_HANDLE);
+    HANDLE handles[] = {nullptr, std_pipe(STD_OUTPUT_HANDLE), std_pipe(STD_ERROR_HANDLE)};
+    DWORD size = 0;
+    if (!read_exact(control, reinterpret_cast<BYTE*>(&size), sizeof(size)) || !size || size > 65536)
+        return 2;
+    std::vector<BYTE> frame(sizeof(size) + size);
+    memcpy(frame.data(), &size, sizeof(size));
+    if (!read_exact(control, frame.data() + sizeof(size), size)) return 2;
+
+    SECURITY_CAPABILITIES caps{}; // No capability SIDs.
+    check(DeriveAppContainerSidFromAppContainerName(argv[2], &caps.AppContainerSid) == S_OK &&
+          caps.AppContainerSid != nullptr, "container SID");
+    HANDLE job = create_job();
+    HANDLE sink;
+    check(CreatePipe(&handles[0], &sink, nullptr, 0), "engine input pipe");
+    for (HANDLE h : handles)
+        check(SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT), "inherit pipe");
+
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -167,62 +129,58 @@ int wmain(int argc, wchar_t** a) {
     si.StartupInfo.hStdOutput = handles[1];
     si.StartupInfo.hStdError = handles[2];
     SIZE_T bytes = 0;
-    InitializeProcThreadAttributeList(nullptr, 3, 0, &bytes);
+    check(!InitializeProcThreadAttributeList(nullptr, 3, 0, &bytes) &&
+          GetLastError() == ERROR_INSUFFICIENT_BUFFER && bytes, "attribute list size");
     std::vector<BYTE> buffer(bytes);
     si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
-    check(InitializeProcThreadAttributeList(si.lpAttributeList, 3, 0, &bytes), "list");
-    auto add = [&](DWORD_PTR key, void* value, size_t n) {
-        check(UpdateProcThreadAttribute(si.lpAttributeList, 0, key, value, n,
-                                        nullptr, nullptr), "attribute");
+    check(InitializeProcThreadAttributeList(si.lpAttributeList, 3, 0, &bytes), "attribute list");
+    auto add = [&](DWORD_PTR key, void* value, SIZE_T length) {
+        check(UpdateProcThreadAttribute(si.lpAttributeList, 0, key, value, length,
+                                        nullptr, nullptr), "launch attribute");
     };
     add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps, sizeof(caps));
     add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job));
     add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, sizeof(handles));
-    std::wstring cmd = L"llama-completion.exe --offline --no-conversation --no-display-prompt "
-                       L"--no-warmup --simple-io -m model.gguf -ngl 0 -t 4 -c 512 -n 64 "
-                       L"--temp 0 -p \"[INST]Count from one to thirty using digits, "
-                       L"separated by spaces.[/INST]\"";
-    if (piping) cmd = L"engine.exe";
-    if (testing) {
-        WSADATA data{};
-        check(WSAStartup(MAKEWORD(2,2), &data) == 0, "WSAStartup");
-        HANDLE db = CreateFileW(L"..\\core.db", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                &sa, OPEN_EXISTING, 0, nullptr);
-        SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        check(db != INVALID_HANDLE_VALUE && sock != INVALID_SOCKET, "sentinels");
-        check(SetHandleInformation(reinterpret_cast<HANDLE>(sock), HANDLE_FLAG_INHERIT,
-                                   HANDLE_FLAG_INHERIT), "sentinel socket");
-        if (control) {
-            auto fileId = std::to_wstring(reinterpret_cast<uintptr_t>(db));
-            auto socketId = std::to_wstring(sock);
-            wchar_t* args[] = {a[0], a[1], a[2], a[3], a[4], a[5], fileId.data(), socketId.data()};
-            return probe(args);
-        }
-        cmd = std::wstring(L"worker.exe --probe ") + a[2] + L" " + a[3] + L" " + a[4] +
-              L" " + a[5] + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(db)) +
-              L" " + std::to_wstring(sock);
-    }
+
     std::wstring env;
     for (auto key : {L"APPDATA", L"LOCALAPPDATA", L"SystemRoot", L"TEMP", L"TMP", L"USERPROFILE"}) {
         wchar_t value[MAX_PATH];
         DWORD count = GetEnvironmentVariableW(key, value, MAX_PATH);
         check(count && count < MAX_PATH, "environment");
-        env += std::wstring(key) + L"=" + value + L'\0';
+        env.append(key).append(L"=").append(value, count).push_back(L'\0');
     }
+    env.push_back(L'\0');
+    std::wstring dir(32768, L'\0');
+    DWORD length = GetModuleFileNameW(nullptr, dir.data(), static_cast<DWORD>(dir.size()));
+    check(length && length < dir.size(), "launcher path");
+    dir.resize(length);
+    auto slash = dir.rfind(L'\\');
+    check(slash != std::wstring::npos, "launcher directory");
+    dir.resize(slash + 1);
+    std::wstring path = dir + L"engine.exe";
+    wchar_t cmd[] = L"engine.exe";
     PROCESS_INFORMATION pi{};
-    wchar_t path[MAX_PATH];
-    DWORD length = GetFullPathNameW(testing ? L"worker.exe" : piping ? L"engine.exe" : L"llama-completion.exe",
-                                    MAX_PATH, path, nullptr);
-    check(length && length < MAX_PATH, "path");
-    check(CreateProcessW(path,
-                         cmd.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT |
-                         CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.data(), nullptr,
-                         &si.StartupInfo, &pi), "launch");
-    fprintf(stderr, "worker=%lu\n", pi.dwProcessId);
-    fflush(stderr);
-    if (!testing) check(CreateThread(nullptr, 0, watch, job, 0, nullptr) != nullptr, "watch");
-    check(WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0, "wait");
-    DWORD code;
-    check(GetExitCodeProcess(pi.hProcess, &code), "exit");
-    return static_cast<int>(code);
+    check(CreateProcessW(path.c_str(), cmd, nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT |
+                         CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.data(), dir.c_str(),
+                         &si.StartupInfo, &pi), "engine launch");
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    check(FreeSid(caps.AppContainerSid) == nullptr, "release SID");
+    check(CloseHandle(pi.hThread), "release engine thread");
+    // Our copy must not keep writes alive after the engine closes its input.
+    check(CloseHandle(handles[0]), "release engine reader");
+
+    Watch watch{control, pi.hProcess, job};
+    HANDLE watcher = CreateThread(nullptr, 0, watch_control, &watch, 0, nullptr);
+    check(watcher != nullptr, "control watcher");
+    check(fprintf(stderr, "worker=%lu\n", pi.dwProcessId) > 0 && fflush(stderr) == 0, "engine PID");
+    bool forwarded = write_exact(sink, frame.data(), static_cast<DWORD>(frame.size()));
+    SecureZeroMemory(frame.data(), frame.size());
+    check(CloseHandle(sink), "close engine input");
+    if (!forwarded) check(TerminateJobObject(job, failure), "forward failed");
+    check(WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0 &&
+          WaitForSingleObject(watcher, INFINITE) == WAIT_OBJECT_0, "join");
+    DWORD code = failure, control_code = failure;
+    check(GetExitCodeProcess(pi.hProcess, &code) && GetExitCodeThread(watcher, &control_code), "exit");
+    check(CloseHandle(watcher) && CloseHandle(pi.hProcess) && CloseHandle(job), "release handles");
+    return static_cast<int>(control_code ? control_code : (forwarded ? code : failure));
 }

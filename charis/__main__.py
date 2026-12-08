@@ -77,6 +77,8 @@ def main(argv=None):
     retry = commands.add_parser("retry-queue", help="explicitly retry interrupted queued work")
     retry.add_argument("queue_id", type=_task_id)
     retry.add_argument("--detach", action="store_true")
+    withdraw = commands.add_parser("withdraw-queue", help="withdraw one undispatched follow-up without cancelling the chat")
+    withdraw.add_argument("queue_id", type=_task_id)
     commands.add_parser("new", help="read an objective from UTF-8 stdin; print its ID")
     show = commands.add_parser("show", help="print a saved assignment as JSON")
     show.add_argument("task_id", type=_task_id)
@@ -109,9 +111,10 @@ def main(argv=None):
             return 0
         if args.command == "serve":
             from .service import serve
+            from .relay_protocol import bind_address
             if not 0 <= args.relay_port <= 65535:
                 raise StoreError("Relay port must be between 0 (automatic) and 65535")
-            serve(args.state_dir, relay_bind=(str(args.relay_bind), args.relay_port) if args.relay_bind else None)
+            serve(args.state_dir, relay_bind=(bind_address(args.relay_bind), args.relay_port) if args.relay_bind else None)
             return 0
         if args.command in ("new", "ask"):
             raw = sys.stdin.buffer.read(MAX_OBJECTIVE_BYTES + 1)
@@ -152,7 +155,7 @@ def main(argv=None):
                 if getattr(args, key) is not None: command_args[key] = getattr(args, key)
         if args.command == "demo-ask":
             command_args["question_index"] = args.question_index
-        if args.command == "retry-queue":
+        if args.command in ("retry-queue", "withdraw-queue"):
             command_args["queue_id"] = args.queue_id
         if args.command in ("approve-device", "revoke-device"):
             command_args["device"] = args.device

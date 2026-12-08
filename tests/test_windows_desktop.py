@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,32 @@ class WindowsDesktopTests(unittest.TestCase):
                                 timeout=15, check=True)
         return [json.loads(line) for line in result.stdout.splitlines()]
 
+    def test_isolated_bootstrap_binds_only_the_bundled_package(self):
+        source = Path(__file__).resolve().parents[1]
+        bundle = self.state.parent / "Desktop build"
+        bundle.mkdir()
+        entry = bundle / "core_bootstrap.py"
+        shutil.copyfile(source / "desktop/windows/core_bootstrap.py", entry)
+        # A real checkout is present in both ambient locations. Missing bundle
+        # files must fail, never silently select that checkout.
+        options = dict(cwd=source, env={**os.environ, "PYTHONPATH": str(source)},
+                       input="", capture_output=True, text=True, timeout=15)
+        isolated = [sys.executable, "-I", "-S", "-B"]
+        missing = subprocess.run([*isolated, entry, self.state], **options)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertFalse(self.state.exists())
+        shutil.copytree(source / "charis", bundle / "charis", ignore=shutil.ignore_patterns("__pycache__"))
+        probe = ("import runpy, sys\n"
+                 "search = sys.path.copy()\n"
+                 "runpy.run_path(sys.argv.pop(1), run_name='__main__')\n"
+                 "assert sys.path == search\n"
+                 "print(sys.modules['charis'].__file__)\n")
+        result = subprocess.run([*isolated, "-c", probe, entry, self.state], check=True, **options)
+        # The runner may expose TEMP through an 8.3 alias. Match the bootstrap's
+        # canonical bundle root while still requiring this exact package path.
+        self.assertEqual(Path(result.stdout.strip()), bundle.resolve(strict=True) / "charis" / "__init__.py")
+        self.assertTrue((self.state / "core.lock").is_file())
+
     def test_detach_complete_and_reopen(self):
         self.batch(("new", {"objective": "Scripted test"}), ("run", {"task_id": 1, "script": "slow"}))
         status, history = self.batch(("status", {}), ("events", {"task_id": 1}))
@@ -29,6 +56,32 @@ class WindowsDesktopTests(unittest.TestCase):
         kinds = [event["kind"] for event in history["result"]["events"]]
         self.assertIn("stream", kinds)
         self.assertEqual(kinds.count("answered"), 1)
+
+    def test_internal_failure_closes_owner_channel_without_success(self):
+        from io import BytesIO
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, Mock, patch
+        from charis.store import StoreError
+        from charis import windows_desktop
+
+        for stage in ("read", "dispatch"):
+            with self.subTest(stage=stage):
+                service = SimpleNamespace(failed=False, jobs={}, core=Mock(), inventory_loop=AsyncMock(),
+                                          mesh=SimpleNamespace(close=AsyncMock()))
+                def read(limit):
+                    service.failed = stage == "read"
+                    return b'{"command":"desktop_status","args":{}}\n'
+                def dispatch(*args):
+                    service.failed = True
+                    return {"working": False}
+                stdin = SimpleNamespace(buffer=SimpleNamespace(readline=read))
+                stdout = SimpleNamespace(buffer=BytesIO())
+                with patch.object(windows_desktop.sys, "stdin", stdin), patch.object(windows_desktop.sys, "stdout", stdout), \
+                     patch.object(windows_desktop, "dispatch", new_callable=AsyncMock, side_effect=dispatch) as command:
+                    with self.assertRaisesRegex(StoreError, "internal or storage failure"):
+                        asyncio.run(windows_desktop.serve(service))
+                self.assertEqual(command.await_count, int(stage == "dispatch"))
+                self.assertEqual(stdout.buffer.getvalue(), b"")
 
     def test_cancel_and_restrict_commands(self):
         created, run, cancelled, forbidden = self.batch(
@@ -40,6 +93,18 @@ class WindowsDesktopTests(unittest.TestCase):
         self.assertIn("error", forbidden)
         events = self.batch(("events", {"task_id": 1}))[0]["result"]["events"]
         self.assertNotIn("answered", [event["kind"] for event in events])
+
+    def test_withdraw_from_desktop_preserves_active_turn(self):
+        created, run, pending, withdrawn, denied = self.batch(
+            ("new", {"objective": "Keep the active turn"}),
+            ("run", {"task_id": 1, "script": "slow"}),
+            ("ask", {"task_id": 1, "question": "Withdraw this question"}),
+            ("withdraw_queue", {"queue_id": 2}), ("withdraw_queue", {"queue_id": 1}))
+        self.assertEqual(pending["result"]["admission"], "pending")
+        self.assertEqual(withdrawn["result"]["queue"]["state"], "cancelled")
+        self.assertIn("pending follow-up", denied["error"])
+        status = self.batch(("status", {"task_id": created["result"]}))[0]["result"]
+        self.assertEqual((status["state"], status["remaining_calls"], status["queued_count"]), ("waiting", 11, 0))
 
     def test_exclusive_writer_and_link_rejection(self):
         from charis.store import Store, StoreError

@@ -16,8 +16,13 @@ public partial class MainWindow
 
     private static string InitialState() =>
         Environment.GetEnvironmentVariable("CHARIS_DESKTOP_STATE") ??
-        Registry.GetValue(Preferences, "StateFolder", null) as string ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Charis", "Desktop");
+        (Registry.GetValue(Preferences, "StateFolder", null) switch
+        {
+            string value => value,
+            null => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolderOption.DoNotVerify), "Charis", "Desktop"),
+            _ => throw new IOException(StateFolder.Requirement)
+        });
 
     // The event carries no commands or data. A second launch just shows the existing view.
     private void RestoreWindow()
@@ -35,7 +40,7 @@ public partial class MainWindow
         await gate.WaitAsync();
         try
         {
-            target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
+            target = StateFolder.Validate(target);
             if (activation == null || !string.Equals(folder, target, StringComparison.OrdinalIgnoreCase))
             {
                 using var owner = WindowsIdentity.GetCurrent();
@@ -53,10 +58,9 @@ public partial class MainWindow
                 activation = signal;
             }
             core?.Dispose();
+            core = null!;
             folder = target;
-            Prompt.Clear();
-            Select(0);
-            drafts.Clear();
+            ResetWorkspace();
             Chats.ItemsSource = null;
             Provider.ItemsSource = null;
             Heading.Text = "New chat";

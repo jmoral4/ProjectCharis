@@ -38,13 +38,12 @@ public partial class MainWindow
                 Select((long)parent);
                 return;
             }
-            var options = Provider.Items.Cast<Placement>()
-                .Where(p => !p.Demo || current["mode"]!.ToString() == "synthetic")
-                .Select(p => new ReviewerOption(p.Key, p.Model, p.Device,
-                    $"{p.Name}  ·  {p.Model}  ·  {p.DeviceLabel}  ·  {p.Device}"))
+            var options = inventory
+                .Where(p => p.Reviewer && (!p.Demo || current["mode"]!.ToString() == "synthetic"))
+                .Select(p => new ReviewerOption(p.Key, p.Model, p.Device, p.Ready, $"{p.Description}  ·  {DisplayText.Visible(p.Device)}"))
                 .ToArray();
             var material = fixtures.FirstOrDefault(f => f!["id"]!.ToString() == "delegation")?["material"];
-            var dialog = new ReviewWindow(current, detail, options, material) { Owner = this };
+            var dialog = new ReviewWindow(current, detail, options, material, Choice?.Main == true) { Owner = this };
             if (dialog.ShowDialog() != true) return;
             if (dialog.InspectId is long child) Select(child);
             else if (dialog.Command != null) await core.Call(dialog.Command, dialog.Arguments);

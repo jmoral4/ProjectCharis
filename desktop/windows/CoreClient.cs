@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Charis;
@@ -9,48 +8,64 @@ namespace Charis;
 internal sealed class CoreClient : IDisposable
 {
     private readonly Process child;
-    private readonly Task<string> errors;
+    private readonly DesktopWire wire;
+
+    private static string PythonExecutable()
+    {
+        const string setup = "Set CHARIS_DESKTOP_PYTHON to the full path of a trusted local python.exe (Python 3.11+).";
+        var path = Environment.GetEnvironmentVariable("CHARIS_DESKTOP_PYTHON");
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) ||
+            Path.GetPathRoot(path) is not { Length: 3 } root || !char.IsAsciiLetter(root[0]) ||
+            path[2..].Contains(':') || !Path.GetFileName(path).Equals("python.exe", StringComparison.OrdinalIgnoreCase) ||
+            path.Split('\\', '/').Any(part => part.EndsWith('.') || part.EndsWith(' ')))
+            throw new IOException(setup);
+        try
+        {
+            if (new DriveInfo(root).DriveType != DriveType.Fixed) throw new IOException();
+            var file = new FileInfo(path);
+            for (var dir = file.Directory; dir != null; dir = dir.Parent)
+                if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
+            if (file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                return file.FullName;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            throw new IOException(setup);
+        }
+        throw new IOException(setup);
+    }
 
     public CoreClient(string state)
     {
-        var start = new ProcessStartInfo("python.exe")
+        var python = PythonExecutable();
+        var interpreterDirectory = Path.GetDirectoryName(python)!;
+        var start = new ProcessStartInfo(python)
         {
-            WorkingDirectory = AppContext.BaseDirectory,
+            WorkingDirectory = interpreterDirectory,
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8,
-            ArgumentList = { "-E", "-s", "-B", "-m", "charis.windows_desktop", state }
+            ArgumentList = { "-I", "-S", "-B", Path.Combine(AppContext.BaseDirectory, "core_bootstrap.py"), state }
         };
+        start.Environment["PATH"] = interpreterDirectory + ";" + Environment.SystemDirectory;
+        start.Environment.Remove("__PYVENV_LAUNCHER__");
         child = Process.Start(start) ?? throw new IOException("Cannot launch Python.");
-        child.StandardInput.NewLine = "\n";
-        errors = child.StandardError.ReadToEndAsync();
+        wire = new DesktopWire(child.StandardInput.BaseStream, child.StandardOutput.BaseStream,
+            child.StandardError.BaseStream, child.Id, AbortChild, TimeSpan.FromSeconds(15));
     }
 
-    // The window serializes operations. Never replay a write after a transport error.
-    public async Task<JsonNode> Call(string command, object? args = null)
+    private void AbortChild()
     {
-        string request = JsonSerializer.Serialize(new { command, args = args ?? new { } });
-        if (Encoding.UTF8.GetByteCount(request) > 512 * 1024)
-            throw new InvalidOperationException("Message is too large.");
-        await child.StandardInput.WriteLineAsync(request);
-        var line = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
-        if (line is null)
-        {
-            string error = (await errors).Trim();
-            throw new IOException(!error.Contains("Traceback") && error.Length > 0
-                ? error : "Core stopped. Check Python 3.11+ and reopen Charis.");
-        }
-        var response = JsonNode.Parse(line)!;
-        if (response["error"] is JsonNode problem) throw new InvalidOperationException(problem.ToString());
-        var result = response["result"]!;
-        if (result is JsonObject && result["admission"]?.ToString() == "failed")
-            throw new InvalidOperationException("Core rejected queued work. Check the chat before retrying.");
-        return result;
+        try { child.Kill(); }
+        catch (InvalidOperationException) { } // Already exited.
+        catch (System.ComponentModel.Win32Exception) { } // Still cancel I/O and close all three pipes.
     }
+
+    public Task<JsonNode> Call(string command, object? args = null) => wire.Call(command, args);
 
     public void Dispose()
     {
-        child.StandardInput.Close();
+        wire.Dispose();
         child.Dispose();
     }
 }

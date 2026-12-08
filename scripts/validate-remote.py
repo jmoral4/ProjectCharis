@@ -17,6 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from charis.client import call
+from scripts.validation_support import review_state
 
 
 def require(value, reason):
@@ -57,27 +58,17 @@ def exercise(args, report):
         return command("review_decision", task_id=task, delegation_id=proposal["id"],
                        revision=proposal["revision"], decision=action)
 
-    def review_state(task):
-        state = command("status", task_id=task)
-        review = command("review", task_id=task)
-        require(state["state"] != "paused", "Main request paused")
-        proposal = review["delegation"]
-        if proposal:
-            require(proposal["state"] != "interrupted", "Remote review interrupted")
-            # Changed disclosures need an operator decision; do not auto-approve
-            # arbitrary model criteria just because the source fixture is synthetic.
-            require(proposal["state"] != "approval", "Review requires explicit disclosure approval")
-        return state, review
-
     try:
         inventory = command("inventory", refresh=True)
         report["inventory_before"] = inventory
         if args.phase != "recover":
+            role = "reviewer" if args.phase in ("review", "skip") else "answer"
             require(any(row["provider"] == provider and row["model"] == args.model and row["ready"]
-                        for row in inventory), "Selected remote model is not ready")
+                        and role in row["roles"] and row["synthetic_only"] for row in inventory),
+                    f"Selected remote model is not ready for the synthetic {role} role")
         if args.phase in ("review", "skip", "recover"):
             wait(lambda: any(row["provider"] == "local-openai" and row["model"] == args.main_model
-                             and row["ready"] for row in command("inventory")), 10)
+                             and row["ready"] and "main" in row["roles"] for row in command("inventory")), 10)
             if args.phase == "recover":
                 task = args.task_id
                 before = command("status", task_id=task)
@@ -99,7 +90,7 @@ def exercise(args, report):
                 command("run", task_id=task)
             if args.phase == "skip":
                 def running():
-                    state, review = review_state(task)
+                    state, review = review_state(command, task)
                     require(state["state"] != "waiting", "Review finished before skip")
                     return review if review["child"] and review["child"]["state"] == "running" else None
                 active = wait(running)
@@ -110,7 +101,7 @@ def exercise(args, report):
                 report["relay_ready_after_skip_seconds"] = time.monotonic() - cancelled_at
                 report["checks"]["relay_capacity_recovers_after_skip"] = "pass"
             def finished():
-                state, review = review_state(task)
+                state, review = review_state(command, task)
                 return review if state["state"] == "waiting" else None
             review = wait(finished)
             expected = "skipped" if args.phase == "skip" else "completed"
@@ -174,7 +165,8 @@ def exercise(args, report):
             require(command("status", task_id=task)["state"] == "paused", "Revoked task continued")
             require(not any(e["kind"] == "answered" for e in command("show", task_id=task)["events"]),
                     "Revoked result was accepted")
-            report["checks"]["remote_revocation_and_reconnect_denial"] = "pass"
+            report["checks"]["remote_revocation_and_disconnected_at_followup"] = "pass"
+            report["reconnect_attempt_denial"] = "unverified: no rejected handshake observed"
     finally:
         report["tasks"] = []
         for task in tasks:
@@ -213,7 +205,8 @@ def main():
         report["base_revision"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         report["source_hash_scope"] = "Runner checkout at invocation; not an attestation of the already-running Core or Relay"
         report["source_sha256"] = [{"path": str(p.relative_to(ROOT)), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
-            for p in sorted((ROOT / "charis").glob("*.py")) + [Path(__file__).resolve()]]
+            for p in sorted((ROOT / "charis").glob("*.py")) + [Path(__file__).resolve(),
+                ROOT / "scripts/validation_support.py"]]
         try:
             exercise(args, report)
             report["result"] = "pass"

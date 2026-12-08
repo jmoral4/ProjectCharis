@@ -1,5 +1,5 @@
 # Run from Windows PowerShell with an interactive desktop. Use only the app we launch.
-param([string]$Endpoint, [string]$Model, [switch]$ConfirmIdle)
+param([string]$Endpoint, [string]$Model, [switch]$ConfirmIdle, [switch]$BoundariesOnly)
 $ErrorActionPreference = 'Stop'
 if (($Endpoint -or $Model) -and (!$ConfirmIdle -or !$Endpoint -or !$Model)) {
     throw 'Live mode requires -Endpoint, -Model and -ConfirmIdle'
@@ -7,6 +7,7 @@ if (($Endpoint -or $Model) -and (!$ConfirmIdle -or !$Endpoint -or !$Model)) {
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $exe = Join-Path $PSScriptRoot 'bin\Debug\net10.0-windows\Charis.exe'
 $state = Join-Path ([IO.Path]::GetTempPath()) ("charis-smoke-" + [guid]::NewGuid())
+$other = Join-Path ([IO.Path]::GetTempPath()) ("charis-smoke-" + [guid]::NewGuid())
 $prior = $env:CHARIS_DESKTOP_STATE
 $env:CHARIS_DESKTOP_STATE = $state
 function Wait-For($condition, $description, $timeout = 18) {
@@ -42,11 +43,16 @@ function Choose($name, $label) {
 function Type-Message($text) {
     (Control 'Prompt').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text)
 }
-function Open-App {
+function Open-App([switch]$ExpectSetupError) {
     $script:app = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
     Wait-For { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'WPF window'
     $script:window = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-    Wait-For { (Control 'Connection').Current.Name -like '*connected' -and (Control 'Send').Current.IsEnabled } 'Core ready'
+    if ($ExpectSetupError) {
+        Wait-For { (Control 'Error').Current.Name -like '*CHARIS_DESKTOP_PYTHON*' -and
+            !(Control 'Send').Current.IsEnabled } 'interpreter setup error'
+    } else {
+        Wait-For { (Control 'Connection').Current.Name -like '*connected' -and (Control 'Send').Current.IsEnabled } 'Core ready'
+    }
 }
 function Close-App {
     if ($app -and !$app.HasExited) {
@@ -55,8 +61,47 @@ function Close-App {
     }
 }
 try {
-    Open-App
-    if (!$Model) {
+    if ($BoundariesOnly) {
+        $python = $env:CHARIS_DESKTOP_PYTHON
+        try {
+            $env:CHARIS_DESKTOP_PYTHON = 'python.exe'
+            Open-App -ExpectSetupError
+            Close-App
+        } finally { $env:CHARIS_DESKTOP_PYTHON = $python }
+        Open-App
+        Type-Message 'First workspace chat'
+        Click 'Send'
+        Wait-For { (Control 'Subtitle').Current.Name -like '*waiting*' } 'saved chat'
+        Type-Message 'Unsent existing chat text'
+        Click 'NewChat'
+        Wait-For { (Control 'Heading').Current.Name -eq 'New chat' -and (Control 'Send').Current.IsEnabled } 'new composer'
+        Type-Message 'Unsent new chat text'
+        $chat = (Control 'Chats').FindFirst([Windows.Automation.TreeScope]::Children,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [Windows.Automation.ControlType]::ListItem))
+        $chat.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Wait-For { (Control 'Heading').Current.Name -eq 'First workspace chat' -and
+            (Control 'Prompt').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq
+            'Unsent existing chat text' } 'within-workspace draft'
+        Click 'StateButton'
+        Wait-For { (Control 'Location').Current.IsEnabled } 'connection settings'
+        (Control 'Location').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($other)
+        Click 'Apply'
+        Wait-For { (Control 'Heading').Current.Name -eq 'New chat' -and (Control 'Send').Current.IsEnabled -and
+            (Test-Path -LiteralPath (Join-Path $other 'core.lock')) } 'second workspace'
+        if ((Control 'Prompt').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value) {
+            throw 'The new-chat draft crossed a workspace boundary'
+        }
+        Type-Message 'Second workspace chat'
+        Click 'Send'
+        Wait-For { (Control 'Heading').Current.Name -eq 'Second workspace chat' -and
+            (Control 'Subtitle').Current.Name -like '*waiting*' } 'chat with reused ID'
+        if ((Control 'Prompt').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value) {
+            throw 'An existing-chat draft crossed a workspace boundary'
+        }
+        'PASS: explicit Python setup, same-state draft preservation and cross-state draft isolation'
+    } elseif (!$Model) {
+        Open-App
         Type-Message 'First synthetic chat'
         Click 'Send'
         Wait-For { (Control 'Subtitle').Current.Name -like '*running*' } 'running chat'
@@ -120,6 +165,7 @@ try {
         Wait-For { (Control 'ReviewButton').Current.Name -eq 'Review result' } 'parent transcript'
         'PASS: bundled review grant, delegated run, synthesis, child inspection and parent navigation'
     } else {
+        Open-App
         Click 'ModelButton'
         Wait-For { (Control 'Location').Current.IsEnabled } 'local model dialog'
         (Control 'Location').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Endpoint)
@@ -147,8 +193,10 @@ try {
 } finally {
     $env:CHARIS_DESKTOP_STATE = $prior
     Close-App
-    if ((Split-Path $state -Parent) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
-        (Split-Path $state -Leaf) -match '^charis-smoke-[a-f0-9-]+$' -and (Test-Path -LiteralPath $state)) {
-        Remove-Item -LiteralPath $state -Recurse -Force
+    foreach ($path in @($state, $other)) {
+        if ((Split-Path $path -Parent) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
+            (Split-Path $path -Leaf) -match '^charis-smoke-[a-f0-9-]+$' -and (Test-Path -LiteralPath $path)) {
+            Remove-Item -LiteralPath $path -Recurse -Force
+        }
     }
 }

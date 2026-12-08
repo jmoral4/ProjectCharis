@@ -1,7 +1,7 @@
 """Exercise the standalone Windows agent against a disposable loopback Mesh."""
 import argparse
 import asyncio
-from contextlib import closing
+from contextlib import AsyncExitStack, closing
 import json
 import os
 from pathlib import Path
@@ -16,7 +16,6 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from charis.certificates import initialize
-from charis.errors import StoreError
 from charis.fixtures import SYNTHETIC_FIXTURES
 from charis.keyvault import KeyVault
 from charis.mesh import Mesh
@@ -24,16 +23,24 @@ from charis.provider import ProviderError, validate_answer
 from charis import windows_contained as cpu
 from charis.relay_files import directory, read_json, check
 from charis.schema import create_mesh_tables
-
-
-class EphemeralVault(dict):
-    put = dict.__setitem__
-    delete = dict.__delitem__
+from tests.service_helpers import MemoryVault
 
 
 def require(condition, reason):
     if not condition:
         raise RuntimeError(reason)
+
+
+async def stop_server(server):
+    if server.returncode is not None:
+        return
+    try:
+        server.stdin.close()
+        await asyncio.wait_for(server.wait(), 30)
+    finally:
+        if server.returncode is None:
+            server.kill()
+            await asyncio.wait_for(server.wait(), 5)
 
 
 async def smoke(root, db, args):
@@ -54,7 +61,7 @@ async def smoke(root, db, args):
         finally:
             if proc.returncode is None:
                 proc.kill()
-                await proc.wait()
+                await asyncio.wait_for(proc.communicate(), 5)
 
     db.row_factory = sqlite3.Row
     create_mesh_tables(db)
@@ -73,12 +80,25 @@ async def smoke(root, db, args):
     core = SimpleNamespace(db=db, store=store, stream=stream, fail_request=lambda *_: None)
     registry = SimpleNamespace(entries={}, relay_seen={})
     service = SimpleNamespace(core=core, registry=registry, pump=ready.set, stop=asyncio.Event())
-    vault = EphemeralVault()
+    vault = MemoryVault()
     initialize(store.path, vault)
     mesh = Mesh(service, vault)
-    await mesh.start("127.0.0.1", 0)
-    server = None
-    try:
+    async def disconnect():
+        config = state / "relay.json"
+        if config.exists():
+            key = read_json(config)["key"]
+            try:
+                await run("disconnect")
+            except (OSError, RuntimeError, TimeoutError, ValueError):
+                # If the packaged cleanup could not run, still retire this test key.
+                KeyVault().delete(key)
+                raise
+            require(not config.exists(), "Test pairing was not removed")
+
+    async with AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(disconnect)
+        cleanup.push_async_callback(mesh.close)
+        await mesh.start("127.0.0.1", 0)
         invitation = mesh.invite()
         join = ["join", "--core", "127.0.0.1", "--label", "Windows smoke",
                 "--endpoint", args.contained or f"http://127.0.0.1:{args.port}/v1", "--model", args.model]
@@ -95,10 +115,13 @@ async def smoke(root, db, args):
                  if args.contained else [])
         server = await asyncio.create_subprocess_exec(*command, "serve", "--stop-on-eof", *extra,
                                                       stdin=asyncio.subprocess.PIPE, cwd=root)
+        cleanup.push_async_callback(stop_server, server)
         await asyncio.wait_for(ready.wait(), 90 if args.contained else 15)
         entry = registry.entries["relay:" + device].copy()
         require(entry["model"] == args.model, "Inventory mismatch")
         require(entry["loaded"] == args.loaded, "Unexpected model load state")
+        expected_roles = {"answer", "reviewer"} if args.contained else {"answer", "main", "reviewer"}
+        require(set(entry["roles"]) == expected_roles and entry["synthetic_only"], "Wrong adapter roles or scope")
         if args.contained:
             require(entry["ready"] and entry["context_tokens"] == 8192, "Cold start unavailable")
             def dispatch(objective, work=None):
@@ -152,22 +175,8 @@ async def smoke(root, db, args):
             check(path)
         mesh.revoke(device)
         require(not mesh.devices()[0]["connected"], "Revoked device still connected")
-        print(json.dumps(dict(loaded=entry["loaded"], chunks=len(chunks),
-                              context_tokens=entry["context_tokens"], revoked=True)))
-    finally:
-        if server and server.returncode is None:
-            server.stdin.close()
-            await asyncio.wait_for(server.wait(), 30)
-        await mesh.close()
-        if (state / "relay.json").exists():
-            key = read_json(state / "relay.json")["key"]
-            await run("disconnect")
-            try:
-                KeyVault().get(key)
-            except StoreError:
-                pass
-            else:
-                raise RuntimeError("Test credential still present")
+    print(json.dumps(dict(loaded=entry["loaded"], roles=entry["roles"], chunks=len(chunks),
+                          context_tokens=entry["context_tokens"], revoked=True)))
 
 
 if __name__ == "__main__":

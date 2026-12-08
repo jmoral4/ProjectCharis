@@ -1,11 +1,15 @@
 """Durable review authority, isolation, budget and recovery without model inference."""
 import asyncio
 import json
+from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
+from unittest.mock import patch
 
 from charis.provider import ProviderError, ScriptedProvider
+from charis.mesh import Mesh
 from charis.reviews import REVIEW_MATERIAL
 from charis.service import CoreService
 from charis.store import Store, StoreError
@@ -14,7 +18,7 @@ from charis.store import Store, StoreError
 class ReviewTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.directory = tempfile.TemporaryDirectory()
-        self.store = Store(self.directory.name).__enter__()
+        self.store = Store(Path(self.directory.name) / "core").__enter__()
         self.service = CoreService(self.store)
         self.parent = self.service.dispatch("new_demo", {"fixture_id": "delegation"})
         self.service.dispatch("configure_reviewer", dict(task_id=self.parent, provider="scripted-b", model="scripted-v1", device="local"))
@@ -53,9 +57,81 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
 
     def run_parent(self): return self.service.dispatch("run", {"task_id": self.parent})
 
+    def test_catalog_lists_exact_material_core_grants(self):
+        catalog = self.service.dispatch("fixtures", {})
+        delegation = next(f for f in catalog if f["id"] == "delegation")
+        settings = self.service.dispatch("review", {"task_id": self.parent})["settings"]
+        self.assertEqual(delegation["material"], {k: settings[k] for k in REVIEW_MATERIAL})
+        self.assertFalse(any("material" in f for f in catalog if f["id"] != "delegation"))
+
     def hold_child(self, provider, request, payload):
         if request.get("work", {}).get("role") == "reviewer" and provider == "scripted-b":
             self.entered.set(); self.release.wait(5)
+
+    async def test_plain_relay_placement_does_not_imply_structured_main(self):
+        device = "a" * 32
+        placement = dict(provider="relay:" + device, model="fixture", device=device)
+        entry = Mesh.entry(dict(id=device, label="CPU fixture", model="fixture"), False, 8192, None,
+                           ready=True, roles=["answer", "reviewer"])
+        self.service.registry.entries[placement["provider"]] = entry
+        self.service.registry.relay_seen[placement["provider"]] = time.monotonic()
+        with self.assertRaisesRegex(StoreError, "main role"):
+            self.service.dispatch("configure", dict(task_id=self.parent, **placement))
+        self.service.dispatch("configure_reviewer", dict(task_id=self.parent, **placement))
+        scripted_reviewer = dict(task_id=self.parent, provider="scripted-b", model="scripted-v1", device="local")
+        self.service.registry.entries["scripted"]["roles"] = ["answer"]
+        with self.assertRaisesRegex(StoreError, "main role"):
+            self.service.dispatch("configure_reviewer", scripted_reviewer)
+        self.assertEqual(self.service.core.review_settings(self.parent)["provider"], placement["provider"])
+        self.service.dispatch("clear_reviewer", dict(task_id=self.parent))
+        self.service.dispatch("configure", dict(task_id=self.parent, **placement))
+        with self.assertRaisesRegex(StoreError, "main role"):
+            self.service.dispatch("configure_reviewer", scripted_reviewer)
+        self.assertIsNone(self.service.core.review_settings(self.parent))
+        self.assertEqual(self.service.core.show(self.parent)["requests"], [])
+
+    async def test_queued_main_rechecks_role_before_first_charge(self):
+        self.service.registry.entries["scripted"]["capacity"] = 0
+        queue = self.run_parent()["queue_id"]
+        self.service.registry.entries["scripted"].update(capacity=1, roles=["answer", "reviewer"])
+        self.service.pump()
+        self.assertEqual(self.service.core.queue_status(queue)["queue"]["reason"], "unsupported_role")
+        self.assertEqual(self.service.core.show(self.parent)["turns"], [])
+        with self.assertRaisesRegex(StoreError, "main role"):
+            self.service.dispatch("retry_queue", {"queue_id": queue})
+        self.assertEqual(self.calls, [])
+
+    async def test_child_role_loss_never_spends_reserved_calls_or_changes_destination(self):
+        self.service.registry.entries["scripted-b"]["roles"] = ["answer"]
+        self.run_parent(); await self.drain()
+        saved = self.service.core.review_parent(self.parent)
+        self.assertEqual(saved["state"], "interrupted")
+        child = self.service.core.show(saved["child_task_id"])
+        self.assertEqual(child["requests"], [])
+        self.assertEqual(child["queue"][-1]["reason"], "unsupported_role")
+        self.assertEqual(self.service.core.status(self.parent)["remaining_calls"], 11)
+        with self.assertRaisesRegex(StoreError, "reviewer role"):
+            self.decision("retry")
+        with self.assertRaisesRegex(StoreError, "reviewer role"):
+            self.decision("reassign", provider="scripted-b", model="scripted-v1", device="local")
+        self.assertEqual(self.service.core.review_parent(self.parent), saved)
+        self.decision("reassign", provider="scripted", model="scripted-v1", device="local")
+        self.service.registry.entries["scripted"]["roles"] = ["main"]
+        with self.assertRaisesRegex(StoreError, "reviewer role"):
+            self.decision("approve")
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_synthesis_rechecks_main_without_spending_another_call(self):
+        self.hook = self.hold_child
+        self.run_parent(); await self.wait(self.entered.is_set)
+        self.service.registry.entries["scripted"]["roles"] = ["answer", "reviewer"]
+        self.release.set(); await self.drain()
+        delegation = self.service.core.review_parent(self.parent)
+        self.assertEqual(delegation["state"], "completed")
+        queue = self.service.core.queue_status(delegation["continuation_queue_id"])["queue"]
+        self.assertEqual((queue["state"], queue["reason"]), ("failed", "unsupported_role"))
+        self.assertEqual(self.service.core.status(self.parent)["remaining_calls"], 10)
+        self.assertEqual(len(self.calls), 2)
 
     async def test_scoped_child_shared_budget_and_one_continuation_per_turn(self):
         self.service.core.new("UNRELATED_CHAT_PRIVATE_MARKER")
@@ -100,6 +176,8 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pending["state"], "approval")
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.service.core.show(pending["child_task_id"])["requests"], [])
+        self.assertEqual(self.service.core.status(pending["child_task_id"])["deadline"],
+                         self.service.core.status(self.parent)["deadline"])
         self.assertEqual(self.service.core.reviews(self.parent)["delegation"]["criteria"], "Also inspect the synthetic missing-key case.")
         self.decision("reassign", provider="scripted", model="scripted-v1", device="local")
         with self.assertRaises(StoreError):
@@ -296,3 +374,45 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         self.service.dispatch("resume", {"task_id": self.parent, "new_turn": True})
         await self.drain()
         self.assertEqual(self.service.core.status(self.parent)["state"], "waiting")
+
+    async def test_skip_at_deadline_commits_expiry_without_admitting_continuation(self):
+        self.hook = self.hold_child
+        self.run_parent(); await self.wait(self.entered.is_set)
+        deadline = self.service.core.status(self.parent)["deadline"]
+        self.service.core.clock = lambda: deadline
+        with self.assertRaisesRegex(StoreError, "deadline expired"):
+            self.decision("skip")
+        delegation = self.service.core.review_parent(self.parent)
+        self.assertEqual(delegation["state"], "cancelled")
+        self.assertIsNone(delegation["continuation_queue_id"])
+        self.assertEqual(self.service.core.status(self.parent)["state"], "paused")
+        self.assertEqual(self.service.core.show(self.parent)["events"][-1]["kind"], "review_expired")
+
+    async def test_quota_between_dispatch_and_delegation_pauses_only_parent(self):
+        def held_main(provider, request, payload):
+            self.entered.set()
+            self.release.wait(5)
+        self.hook = held_main
+        self.run_parent(); await self.wait(self.entered.is_set)
+        with patch("charis.store.MAX_DATABASE_BYTES", 1):
+            self.release.set(); await self.drain()
+            self.assertFalse(self.service.failed)
+            saved = self.service.core.show(self.parent)
+            self.assertEqual((saved["state"], saved["requests"][0]["outcome"]), ("paused", "store_capacity"))
+            self.assertIsNone(self.service.core.review_parent(self.parent))
+            self.assertEqual(self.store.connection.execute("SELECT count(*) FROM tasks").fetchone()[0], 1)
+
+    async def test_quota_denies_reassignment_but_allows_child_cancellation(self):
+        self.hook = self.hold_child
+        self.run_parent(); await self.wait(self.entered.is_set)
+        child = self.service.core.review_parent(self.parent)["child_task_id"]
+        with patch("charis.store.MAX_DATABASE_BYTES", 1):
+            with self.assertRaisesRegex(StoreError, "capacity"):
+                self.decision("reassign", provider="scripted", model="scripted-v1", device="local")
+            self.service.dispatch("cancel", {"task_id": child})
+        delegation = self.service.core.review_parent(self.parent)
+        self.assertEqual(delegation["state"], "skipped")
+        self.assertIsNone(delegation["continuation_queue_id"])
+        parent = self.service.core.show(self.parent)
+        self.assertEqual(parent["state"], "paused")
+        self.assertIn("store_capacity", [a["reason_code"] for a in parent["audit"]])

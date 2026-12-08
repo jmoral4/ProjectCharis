@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from tests.service_helpers import ROOT
+from tests.service_helpers import ROOT, requires_owner_socket
 from tests.test_local_provider import FixtureServer
 
 
@@ -41,6 +41,15 @@ class LiveValidationRunnerTests(unittest.TestCase):
         self.assertIn("not already loaded", evidence["failure"]["reason"])
         self.assertFalse(any(method == "POST" for method, _, _ in self.server.requests))
 
+    def test_unknown_residency_is_not_reported_as_unloaded(self):
+        self.server.ps_body = b'{"models":[{}]}'
+        result = self.run_script("--confirm-idle")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        evidence = json.loads(self.output.read_text())
+        self.assertIn("Cannot verify model residency", evidence["failure"]["reason"])
+        self.assertFalse(any(method == "POST" for method, _, _ in self.server.requests))
+
+    @requires_owner_socket
     def test_exercise_collects_answers_and_checks_recovery_without_reasoning(self):
         self.server.mode = "reasoning_live_validation"
         result = self.run_script("--confirm-idle")

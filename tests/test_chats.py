@@ -1,6 +1,7 @@
 import asyncio
 import tempfile
 import json
+from pathlib import Path
 from unittest.mock import patch
 import unittest
 
@@ -16,7 +17,7 @@ class ConcurrentChatTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*(job for job, _ in list(service.jobs.values())))
 
     async def test_two_providers_stream_and_same_provider_queues_without_charge(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             service = CoreService(store)
             first, second, third = [service.core.new(text) for text in ("FIRST_ONLY", "SECOND_ONLY", "THIRD_ONLY")]
             service.dispatch("configure", {"task_id": second, "provider": "scripted-b", "model": "scripted-v1", "device": "local"})
@@ -40,7 +41,7 @@ class ConcurrentChatTests(unittest.IsolatedAsyncioTestCase):
                 await self.finish(service)
 
     async def test_followup_queue_serializes_turns(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             service = CoreService(store)
             task_id = service.core.new("First turn")
             service.dispatch("run", {"task_id": task_id, "script": "slow"})
@@ -53,11 +54,11 @@ class ConcurrentChatTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_recovery_interrupts_unspent_queue_until_explicit_retry(self):
         with tempfile.TemporaryDirectory() as directory:
-            with Store(directory) as store:
+            with Store(Path(directory) / "state") as store:
                 core = Core(store)
                 task_id = core.new("Queued restart fixture")
                 queue_id = core.enqueue(task_id, "run")
-            with Store(directory) as store:
+            with Store(Path(directory) / "state") as store:
                 service = CoreService(store)
                 saved = service.core.show(task_id)
                 self.assertEqual(saved["queue"][0]["state"], "interrupted")
@@ -78,7 +79,7 @@ class ConcurrentChatTests(unittest.IsolatedAsyncioTestCase):
         def record(provider, payload, **kwargs):
             captures.append(json.loads(payload))
             return original(provider, payload, **kwargs)
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             service = CoreService(store)
             first, second = service.core.new("FIRST_PRIVATE_MARKER"), service.core.new("SECOND_PRIVATE_MARKER")
             service.dispatch("configure", {"task_id": second, "provider": "scripted-b", "model": "scripted-v1", "device": "local"})
@@ -94,7 +95,7 @@ class ConcurrentChatTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(next(p for p in captures if p["input"] == "FIRST_FOLLOWUP")["checkpoint"])
 
     async def test_cancel_drops_queued_followups_without_charges(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             service = CoreService(store)
             task_id = service.core.new("Cancel fixture")
             service.dispatch("run", {"task_id": task_id, "script": "slow"})
@@ -106,8 +107,37 @@ class ConcurrentChatTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(task["queue"][-1]["state"], "cancelled")
             self.assertEqual(task["turns"][0]["remaining_calls"], 11)
 
+    async def test_withdraw_pending_followup_unlocks_recovery_on_another_provider(self):
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
+            service = CoreService(store)
+            task_id = service.core.new("Recover this chat")
+            service.dispatch("run", {"task_id": task_id, "script": "fail"})
+            pending = service.dispatch("ask", {"task_id": task_id, "question": "Do not move this question"})
+            other = service.dispatch("ask", {"task_id": task_id, "question": "Keep this until I withdraw it"})
+            service.registry.entries["scripted"]["ready"] = False
+            await self.finish(service)
+            self.assertEqual(service.core.status(task_id)["state"], "paused")
+            placement = {"task_id": task_id, "provider": "scripted-b", "model": "scripted-v1", "device": "local"}
+            with self.assertRaises(StoreError):
+                service.dispatch("configure", placement)
+            queue = {"queue_id": pending["queue_id"]}
+            result = service.dispatch("withdraw_queue", queue)
+            self.assertEqual((result["queue"]["state"], result["queue"]["reason"]), ("cancelled", "owner_withdrew"))
+            self.assertEqual(result["task"]["remaining_calls"], 11)
+            self.assertEqual(service.core.queue_status(other["queue_id"])["queue"]["state"], "pending")
+            with self.assertRaises(StoreError):
+                service.dispatch("withdraw_queue", queue)
+            service.dispatch("withdraw_queue", {"queue_id": other["queue_id"]})
+            service.dispatch("configure", placement)
+            service.dispatch("resume", {"task_id": task_id})
+            await self.finish(service)
+            saved = service.core.show(task_id)
+            self.assertEqual(saved["state"], "waiting")
+            self.assertEqual([r["provider"] for r in saved["requests"]], ["scripted", "scripted-b"])
+            self.assertEqual(len(saved["turns"]), 1)
+
     async def test_queue_boundary_rejects_seventeenth_pending_question(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             service = CoreService(store)
             task_id = service.core.new("Queue limit fixture")
             service.dispatch("run", {"task_id": task_id, "script": "slow"})
@@ -124,7 +154,7 @@ class ConcurrentChatTests(unittest.IsolatedAsyncioTestCase):
                 service.dispatch("cancel", {"task_id": task_id}); await self.finish(service)
 
     async def test_full_followup_queue_allows_one_recovery_then_drains(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             service = CoreService(store)
             task_id = service.core.new("Full queue recovery")
             service.dispatch("run", {"task_id": task_id, "script": "fail"})
@@ -147,7 +177,7 @@ class ConcurrentChatTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(service.core.status(task_id)["queued_count"], 0)
 
     async def test_stream_byte_and_sequence_limits_preserve_last_valid_chunk(self):
-        with tempfile.TemporaryDirectory() as directory, Store(directory) as store:
+        with tempfile.TemporaryDirectory() as directory, Store(Path(directory) / "state") as store:
             core = Core(store)
             task_id = core.new("Stream bounds")
             request, _ = core.prepare(task_id, "run")

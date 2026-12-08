@@ -2,8 +2,8 @@
 set -eu
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo_dir"
-swift build --build-system native --package-path desktop --product CharisDesktop --jobs 2
-binary_dir=$(swift build --build-system native --package-path desktop --show-bin-path)
+swift build --build-system native --package-path desktop --configuration release --product CharisDesktop --jobs 2
+binary_dir=$(swift build --build-system native --package-path desktop --configuration release --show-bin-path)
 app_dir="$repo_dir/desktop/dist/Charis.app"
 mkdir -p "$app_dir/Contents/MacOS"
 cp "$binary_dir/CharisDesktop" "$app_dir/Contents/MacOS/Charis"
@@ -23,4 +23,5 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign --force --sign - "$app_dir"
+codesign --verify --strict "$app_dir"
 printf '%s\n' "$app_dir"

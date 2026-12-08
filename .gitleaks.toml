@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "charis-invitation-token"
+description = "Charis one-use invitation token in JSON"
+regex = '''"token"\s*:\s*("[0-9a-fA-F]{64}")'''
+secretGroup = 1
+keywords = ["token"]
+
+[[rules]]
+id = "charis-provider-api-key"
+description = "Nonempty API key in a Charis providers.json configuration"
+path = '''(?i)(^|[/\\])providers\.json$'''
+regex = '''"api_key"\s*:\s*("(?:\\.|[^"\\\r\n])+")'''
+secretGroup = 1
+keywords = ["api_key"]

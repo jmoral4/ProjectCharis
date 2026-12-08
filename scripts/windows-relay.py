@@ -3,25 +3,16 @@ import argparse
 import hashlib
 import http.client
 import json
-import os
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
 import sys
 
 
-def openssl_env():
-    env = os.environ.copy()
-    if not shutil.which("openssl"):
-        # Git for Windows keeps OpenSSL outside its normal command search path.
-        for root in (Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
-                     Path(os.environ.get("LOCALAPPDATA", ".")) / "Programs"):
-            directory = root / "Git" / "usr" / "bin"
-            if directory.is_absolute() and (directory / "openssl.exe").is_file():
-                env["PATH"] = str(directory) + os.pathsep + env["PATH"]
-                break
-    return env
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from charis.errors import StoreError
+from charis.openssl_tool import openssl
 
 
 def inventory(port, model):
@@ -47,21 +38,20 @@ def inventory(port, model):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agent", type=Path,
-                        default=Path(__file__).resolve().parents[1] / "relay/dist/charis-relay.pyz")
+                        default=ROOT / "relay/dist/charis-relay.pyz")
     parser.add_argument("--state-dir", type=Path)
     parser.add_argument("action", choices=("check", "join", "status", "serve", "disconnect"))
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if sys.version_info < (3, 11) or sqlite3.sqlite_version_info < (3, 37):
         parser.error("Python 3.11+ with SQLite 3.37+ required")
-    env = openssl_env()
-    command = [sys.executable, "-I", str(args.agent.resolve())]
-    if args.state_dir:
-        command.extend(["--state-dir", str(args.state_dir)])
     if args.action != "check":
         if not args.agent.is_file():
             parser.error("Build the agent with python scripts/build-relay.py first")
-        return subprocess.call([*command, args.action, *args.args], env=env)
+        command = [sys.executable, "-I", str(args.agent.resolve())]
+        if args.state_dir:
+            command.extend(["--state-dir", str(args.state_dir)])
+        return subprocess.call([*command, args.action, *args.args])
     check = argparse.ArgumentParser(prog=parser.prog + " check")
     check.add_argument("--port", type=int, default=11434)
     check.add_argument("--model", required=True)
@@ -71,17 +61,13 @@ def main():
     if not 1 <= options.port <= 65535:
         check.error("Invalid loopback port")
     try:
-        executable = shutil.which("openssl", path=env["PATH"])
-        if not executable:
-            check.error("Install OpenSSL or Git for Windows")
-        version = subprocess.check_output([executable, "version"], env=env, timeout=5, text=True)
+        version = openssl("version").decode("ascii")
         loaded = inventory(options.port, options.model)
         digest = None
         if not options.provider_only:
-            digest = hashlib.sha256(args.agent.read_bytes()).hexdigest()
-            subprocess.run([*command, "--help"], env=env, timeout=10, check=True,
-                           stdout=subprocess.DEVNULL)
-    except (OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
+            with args.agent.open("rb") as agent:
+                digest = hashlib.file_digest(agent, "sha256").hexdigest()
+    except (OSError, ValueError, StoreError, http.client.HTTPException, subprocess.SubprocessError) as exc:
         check.error(str(exc))
     print(json.dumps({"python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version,
                       "openssl": version.strip(), "agent_sha256": digest, "loaded": loaded,
