@@ -2,8 +2,8 @@
 
 Milestone 3 now has a separately packaged Relay, durable pairing and revocation,
 mutual TLS, loaded-model inventory and per-chat manual device placement. The local
-transport tests and real-model loopback exercise are implemented. The Windows RTX
-desktop and laptop are unavailable as of 7 December 2026; their required work is
+transport tests and real-model loopback exercise are implemented. See the
+[Windows RTX desktop results and launcher](WINDOWS-RELAY.md). Remaining work is
 tracked in the [remote smoke/integration checklist](REMOTE-SMOKE-CHECKLIST.md).
 The milestone's actual remote-hardware acceptance gate remains open.
 
@@ -22,7 +22,7 @@ Copy `relay/dist/charis-relay.pyz` to the remote machine and run it using Python
 The zipapp excludes Core, the owner client and the Core database implementation.
 It never installs a service, downloads weights or starts an inference engine.
 Record the transferred artifact's SHA-256 and `openssl version` in the remote
-checklist. Windows installation and compatibility are **not yet live validated**.
+checklist. Physical Mac-to-Windows connectivity still needs validation.
 
 After finishing active work and stopping Core normally, initialize its identity
 once, using the same state directory as the existing service:

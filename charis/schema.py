@@ -181,6 +181,13 @@ def migrate_to_v4(connection):
         connection.execute(f"DROP TABLE {table}")
         connection.execute(f"ALTER TABLE {table}_v4 RENAME TO {table}")
     connection.execute("CREATE INDEX pending_chat_queue ON queue_items(task_id,state,id)")
+    create_mesh_tables(connection)
+    if connection.execute("PRAGMA foreign_key_check").fetchone():
+        raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
+    connection.execute("PRAGMA user_version = 4")
+
+
+def create_mesh_tables(connection):
     connection.execute("""CREATE TABLE devices (
         id TEXT PRIMARY KEY, label TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
         certificate TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','revoked')),
@@ -190,9 +197,6 @@ def migrate_to_v4(connection):
     connection.execute("""CREATE TABLE invitations (
         digest TEXT PRIMARY KEY, expires_at REAL NOT NULL, consumed_by TEXT REFERENCES devices(id)
     ) STRICT""")
-    if connection.execute("PRAGMA foreign_key_check").fetchone():
-        raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
-    connection.execute("PRAGMA user_version = 4")
 
 
 def migrate_to_v5(connection):

@@ -3,7 +3,9 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from tests.service_helpers import ROOT
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class RelayPackagingTests(unittest.TestCase):

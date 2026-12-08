@@ -1,8 +1,8 @@
 # Deferred Windows RTX smoke and integration work
 
-**Owner-confirmed on 7 December 2026:** both RTX machines run Windows and are not
-currently available. All items below remain pending. Local TLS tests and the Mac
-loopback model run do not close these hardware/platform gates.
+**8 December 2026** — [Windows desktop evidence](WINDOWS-RELAY.md) covers a
+packaged Relay and a real GPU model against a local Mesh listener. Checkboxes
+remain open for full cross-machine acceptance. The laptop remains untested.
 
 Use only bundled synthetic conversations until destination-specific containment
 evidence and owner disclosure grants exist. Follow [Relay setup](RELAY-DEVELOPMENT.md).
@@ -11,11 +11,11 @@ from answer quality. Do not put invitations, keys or private material in evidenc
 
 | Required record | RTX desktop | RTX laptop |
 | --- | --- | --- |
-| Windows build, architecture and account type | Pending | Pending |
-| GPU model, VRAM, driver and available headroom | Pending | Pending |
-| Python, SQLite, OpenSSL and Ollama versions | Pending | Pending |
-| Relay artifact SHA-256 and source commit | Pending | Pending |
-| Exact model, quantization, digest and context allocation | Pending | Pending |
+| Windows build, architecture and account type | 26300 x64, account type pending | Pending |
+| GPU model, VRAM, driver and available headroom | RTX 4090, 24564 MiB, 621.14, 21751 MiB free after unload | Pending |
+| Python, SQLite, OpenSSL and Ollama versions | 3.12.11, 3.49.1, 3.5.9, 0.24.0 | Pending |
+| Relay artifact SHA-256 and source commit | [Archive hash](WINDOWS-RELAY.md), 0ba0238 | Pending |
+| Exact model, quantization, digest and context allocation | hermes3:8b Q4_0, [digest](WINDOWS-RELAY.md), 32768 | Pending |
 | Device ID/client fingerprint and pinned Core fingerprint | Pending | Pending |
 | Patch/update owner and update procedure | Pending | Pending |
 
