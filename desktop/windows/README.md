@@ -93,3 +93,24 @@ identity and revocation, and removes the temporary credentials and state.
 ```powershell
 python scripts/verify-windows-desktop.py --endpoint http://127.0.0.1:11434/v1 --model mistral-nemo:latest --confirm-idle
 ```
+
+To exercise the native model picker and chat window against that same
+running engine, use the separate live UI check. Both checks send only the
+bundled storage example. Leave the test window alone while it runs.
+
+```powershell
+powershell.exe -NoProfile -File desktop/windows/smoke.ps1 -Endpoint http://127.0.0.1:11434/v1 -Model mistral-nemo:latest -ConfirmIdle
+```
+
+### Windows validation on 8 December 2026
+
+The WPF build at `5954a86` passed the scripted chat, active reattachment,
+restart and delegated review UI checks. A separate live run selected
+`mistral-nemo:latest` through WPF on Ollama 0.24.0 and displayed an accepted
+374-character answer. The Core integration run compared 376 direct chunks
+and 14 Relay chunks against the corresponding committed answers. The
+separate loopback Relay was paired, approved, used and revoked. The verifier
+removed the disposable keys. These are transport and persistence checks.
+They do not evaluate response quality or demonstrate a second physical host.
+
+The temporary test engine has been stopped. No server is bundled with Desktop.
