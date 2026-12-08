@@ -89,7 +89,7 @@ class FixtureServer:
                         payload = {"choices": [{"index": 0, "delta": {"reasoning": "late"}, "finish_reason": None}]}
                         self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\n")
                     self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
