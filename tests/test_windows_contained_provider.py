@@ -265,7 +265,9 @@ sys.stdout.buffer.write(bytes([172]))
                         self.assertEqual(staged.read_bytes(), b"fixture")
                     finally:
                         cpu.runtime_acl([staged])
-                    with patch.dict(os.environ, TEMP="changed"), patch.object(cpu.subprocess, "Popen") as start:
+                    changed = dict(cpu.environment(), TEMP="changed")
+                    with patch.object(cpu, "environment", return_value=changed), \
+                            patch.object(cpu.subprocess, "Popen") as start:
                         with self.assertRaises(ProviderError):
                             adapter.verify_binding(pin, threading.Event())
                         with self.assertRaises(ProviderError):

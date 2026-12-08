@@ -202,7 +202,7 @@ class MacLaunchContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             profile = Path(directory) / "policy"
             profile.touch()
-            with (mock.patch.dict(os.environ, {"CHARIS_SYNTHETIC_SECRET": "not forwarded"}),
+            with (mock.patch.object(os, "environ", dict(os.environ, CHARIS_SYNTHETIC_SECRET="not forwarded")),
                   mock.patch.object(os, "dup", return_value=3), mock.patch.object(os, "close"),
                   mock.patch.object(os, "set_blocking"), mock.patch.object(os, "read", side_effect=BlockingIOError),
                   mock.patch.object(worker_guardian, "set_worker_limits"),
