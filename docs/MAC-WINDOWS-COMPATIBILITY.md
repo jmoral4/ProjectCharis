@@ -16,8 +16,9 @@ the active MVP checkout and its uncommitted containment work.
 | MVP baseline `95ab712` | 141 run; 138 passed, 3 Windows-only skips | Passed |
 | Windows Desktop `1760144` | 144 run; 138 passed, 6 Windows-only skips | Passed |
 | Combined `4f3451b` (`1760144` + MVP `fe8338d`) | 152 run; 146 passed, 6 Windows-only skips | Passed |
+| Parity `5954a86` + MVP `fe8338d` (merge `74e2471`, with the regression tests below) | 158 run; 150 passed, 8 Windows-only skips | Passed |
 
-The combined revision is a clean local merge. This validation does not merge
+The combined revisions are clean local merges. This validation does not merge
 Windows Desktop into the shared `codex/mvp-devel` branch.
 
 ## Mac results
@@ -25,12 +26,12 @@ Windows Desktop into the shared `codex/mvp-devel` branch.
 - The full Python suite passed with `ResourceWarning` treated as an error.
   Coverage includes migrations, exclusive writer locking, private state modes,
   linked-file rejection, socket ownership, queueing, cancellation and recovery.
-- Swift build passed on both the baseline and Windows Desktop revision.
+- Swift build passed on the baseline, Windows Desktop and parity revisions.
   The intervening MVP merge changes no Swift sources or package configuration.
-- All eight native checks passed on all three revisions. Native/Core integration
+- All eight native checks passed on all listed revisions. Native/Core integration
   passed `native_client`, `reconnect`, `concurrent_streams` and `scoped_cancel`.
 - The Mac app packaged successfully and passed strict signature verification on
-  the baseline and Windows Desktop revision. The combined revision preserves
+  the baseline, Windows Desktop and parity revisions. The first combined revision preserves
   those app sources and build scripts.
 - The repository history secret scan passed after the combined merge.
 
@@ -43,6 +44,26 @@ The native client and Unix IPC implementation are unchanged by `1760144`.
 
 Swift emits the existing warning that the `native` build engine is deprecated.
 It does not prevent the build or checks from passing.
+
+## Parity regression coverage
+
+Parity commit `5954a86` adds Windows inference configuration, Relay hosting and
+reviewer controls. Its shared changes isolate OpenSSL stdin from the owner command
+pipe and close accepted TLS clients before awaiting Relay listener shutdown.
+MVP commit `fe8338d` does not change `mesh.py`; it does not supersede that shutdown fix.
+
+Four additional checks run on Mac and require no model engine or OS keychain writes:
+
+- `tests/test_certificate_stdin.py` runs real OpenSSL subprocesses and verifies
+  that unspecified stdin sees EOF while explicit input remains intact. The first
+  test reproduced a failure before the parity merge and passed afterward.
+- `tests/test_mesh_shutdown.py` verifies bounded shutdown with an authenticated
+  connected Relay and with a TLS client that has not sent a hello or join message.
+  These use disposable loopback TLS connections and the in-memory test vault.
+
+All four passed independently and in the full suite. The Windows-only tests added
+by the parity revision are skipped on Mac; the native Windows UI and ACL checks
+remain the Windows validation responsibility.
 
 ## Repeat after shared Core changes
 
@@ -64,8 +85,8 @@ must also run on Windows; see [Windows Desktop verification](../desktop/windows/
 
 ## Remaining integration scope
 
-The Windows agent's later Relay/reviewer parity work and the active MVP agent's
-uncommitted containment changes are outside these results. In particular, new
+Later Windows revisions and the active MVP agent's uncommitted containment changes
+are outside these results. In particular, new
 changes to `providers.py`, `service.py` or `mesh.py` require a fresh combined
 revision and regression run. Keep each agent's work on an isolated branch and
 exchange committed revisions before integrating overlapping Core changes.
