@@ -3,12 +3,45 @@
 import http.client
 import ipaddress
 import json
+import os
 import socket
 import threading
+import time
 from urllib.parse import urlsplit
 
 from .provider import MAX_MESSAGE_BYTES, ProviderError, CapabilityUnavailable, OutputLimitExceeded
 from .wire import decode
+
+
+class _WindowsHTTPStream(socket.socket):
+    """Bound Windows cancellation latency without timing out a quiet model."""
+
+    def __init__(self, connected, cancel):
+        timeout = connected.gettimeout()
+        super().__init__(connected.family, connected.type, connected.proto,
+                         fileno=connected.detach())
+        self.settimeout(timeout)
+        self.cancelled = cancel
+
+    def recv_into(self, buffer, nbytes=0, flags=0):
+        # On Windows shutdown() can leave a pending select asleep until the
+        # full HTTP timeout. Retry below SocketIO, which treats any timeout
+        # escaping recv_into as a permanent failure of the buffered stream.
+        timeout = self.gettimeout()
+        deadline = time.monotonic() + timeout
+        try:
+            while not self.cancelled.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Local inference read timed out")
+                self.settimeout(min(0.2, remaining))
+                try:
+                    return super().recv_into(buffer, nbytes, flags)
+                except TimeoutError:
+                    continue
+            raise ProviderError("Cancelled")
+        finally:
+            self.settimeout(timeout)
 
 
 class LocalProvider:
@@ -124,6 +157,10 @@ class LocalProvider:
             if cancel.is_set():
                 raise ProviderError("Cancelled")
             connection.connect()
+            # Only transfer plain HTTP sockets. TLS sockets own additional
+            # encryption state and must never be detached into a raw socket.
+            if os.name == "nt" and self.scheme == "http":
+                connection.sock = _WindowsHTTPStream(connection.sock, cancel)
             # getresponse() detaches close-delimited sockets from HTTPConnection.
             # Retain the original socket until the response has been closed.
             with self.lock:

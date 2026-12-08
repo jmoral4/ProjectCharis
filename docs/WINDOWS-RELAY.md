@@ -58,7 +58,7 @@ before each action.
 ## Reproduce the Windows checks
 
 ```powershell
-python -B -m unittest tests.test_windows_launcher tests.test_windows_relay_state tests.test_provider tests.test_relay_packaging -v
+python -B -m unittest tests.test_windows_launcher tests.test_windows_relay_state tests.test_provider tests.test_provider_cancellation tests.test_relay_packaging -v
 # The packaging test rebuilds the archive. Record its hash after that step.
 $env:Path = "C:\Program Files\Git\usr\bin;$env:Path"
 # First run with the model absent from the loaded inventory.
@@ -93,6 +93,34 @@ mutual TLS. The final run used `hermes3:8b` Q4_0, digest
 for the bundled storage question. Revocation disconnected the agent and local
 disconnect removed its credential. The model was unloaded after testing.
 
-Answer quality was not graded. Physical Mac connectivity, owner verification,
-full Core persistence, reviewer delegation, laptop behavior and private-data
-containment remain open in the [remote checklist](REMOTE-SMOKE-CHECKLIST.md).
+Answer quality was not graded in this loopback run. See the
+[remote checklist](REMOTE-SMOKE-CHECKLIST.md) for remaining acceptance work.
+
+## Windows cancellation during the Mac LAN test, 8 December 2026
+
+On the same RTX desktop, a dedicated Ollama instance used the above model
+with 8,192 context tokens and 6,018,820,096 bytes of reported VRAM. The Mac
+ran Core and Qwen3 4B. The original package streamed 271 ordered chunks for
+one assignment while another ran on the Mac. Its first review found the missing
+expiry check, but cited incorrect lines and misclassified normal cache-miss
+behavior. After an output-limit failure, explicit parent recovery cited the
+accepted review without repeating the Windows call.
+
+Skipping a subsequent review exposed a delay. Windows socket shutdown left a
+silent HTTP read waiting for the 90-second timeout. Relay deliberately waits for
+the worker before reconnecting. Two isolated tests reproduced the delay before
+response headers and during a close-delimited stream. Windows plain HTTP reads
+now check cancellation at most 200 ms apart and retain the original inactivity
+deadline. This change does not affect the TLS link to Core or HTTPS providers.
+
+| Windows packaged agent | Pre-dispatch inventory GET (ET) | First inventory GET after reconnect (ET) | Interval |
+| --- | --- | --- | --- |
+| Original package above | 13:34:42 | 13:36:17 | 95 s |
+| Updated package | 13:38:58 | 13:39:03 | 5 s |
+
+Times come from the dedicated Ollama HTTP log at one-second resolution.
+They include Relay's five-second reconnect delay and do not measure when GPU
+execution stopped. The updated package used the same device identity and
+journal. Its SHA-256 was
+`003eb09298a90526534219b4c1f719505afd90894cd6c640e4aad37e54fbab28`.
+All 15 focused tests passed, including a quiet stream that resumes normally.
