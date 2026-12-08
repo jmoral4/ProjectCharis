@@ -6,7 +6,7 @@ import zipapp
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ("__init__", "relay", "relay_protocol", "relay_files", "wire", "errors",
-           "certificates", "keyvault", "windows_security", "local_provider", "provider")
+           "certificates", "keyvault", "windows_security", "windows_contained", "local_provider", "provider")
 
 
 def main():
