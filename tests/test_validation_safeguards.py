@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import importlib.util
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -96,11 +96,13 @@ class SmokeCleanupTests(unittest.IsolatedAsyncioTestCase):
             mesh.invite.return_value = {"fingerprint": "fixture"}
             core = patches.enter_context(patch.object(runner, "CoreService", return_value=service))
             patches.enter_context(patch.object(runner.shutil, "copyfile"))
+            patches.enter_context(patch.dict(runner.builder, interpreter=lambda: "python",
+                                             verified_archive=lambda path: nullcontext()))
             patches.enter_context(patch("builtins.print"))
             vault = patches.enter_context(patch.object(runner, "KeyVault"))
             actions = []
             def spawn(*argv, **kwargs):
-                action = argv[5]
+                action = argv[argv.index("--state-dir") + 2]
                 actions.append(action)
                 if action == "serve":
                     return server

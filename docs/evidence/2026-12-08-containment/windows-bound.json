@@ -1,0 +1,135 @@
+{
+  "binding": {
+    "executable_sha256": "21ecce115628e460dd9e076c148b3ba749babbbcae90714cd144a835acd70213",
+    "launch_sha256": "9d575a98c3896477def8c21da0171b3e217d19790c804de1754ded3c2102fb6a",
+    "model_sha256": "b559938ab7a0392fc9ea9675b82280f2a15669ec3e0e0fc491c9cb0a7681cf94",
+    "os_version": "10.0.26300.10075",
+    "policy_sha256": "53f5b29278485a1c4e7ba8113e9624b59564caf21eba394145b2866efefe3dc7"
+  },
+  "completed_at": "2026-12-08T23:41:22.009468+00:00",
+  "diagnostic_engine_sha256": "23390faf7aae2c3a48131e27f0b6614d00f628ef922b02ce8e31ff916c9692a3",
+  "manifest": {
+    "acl_helper_sha256": "0ee448325cb78ebb2fec3326e2cd3bd1a0d92c578770852623a3442fc5afaa1a",
+    "adapter_sha256": "85884e40ee12971d70f94a13686f0fe20d864c82d6c08329a5da53cd09191379",
+    "host": {
+      "archive_sha256": "564f493937df00f5778e7edaabd943fbc8d52f0362454efc9cd474c48a6b6e81",
+      "flags": [
+        "-I",
+        "-S"
+      ],
+      "kind": "windows-zipapp-v1",
+      "python_dll_sha256": "7e5b70f491585c51a309e7de9d03f0258dbacabb853e7db44f85dda24e54d7e2",
+      "python_sha256": "8b3dd06c02d038c4cc10a0dd132285a7b07bed5e4e6c20251c896105c69e266a",
+      "python_version": "3.12.11 (main, Aug 18 2025, 19:17:54) [MSC v.1944 64 bit (AMD64)]"
+    },
+    "model": "mistral-nemo:contained-cpu",
+    "os_version": "10.0.26300.10075",
+    "policy_sha256": "53f5b29278485a1c4e7ba8113e9624b59564caf21eba394145b2866efefe3dc7",
+    "runtime_files": {
+      "engine.exe": "21ecce115628e460dd9e076c148b3ba749babbbcae90714cd144a835acd70213",
+      "ggml-base.dll": "3f3ba16b25db7bd7f59f745fd3e75c217b4df37538c2622941369ff3657cea1f",
+      "ggml-cpu-haswell.dll": "17dd5f47e5e020742e9f379214771f344b5e3718ff22b2a4cb563df641de6ce3",
+      "ggml.dll": "8ebf16017c648039cbe60ee0577f8655913203b396948049a1d86b792db249ff",
+      "libomp.dll": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40",
+      "llama.dll": "601c16e70bf14825e4694ca9b24e9ef2f2ad02e4253a56684b4b2cc3e2b4969d",
+      "model.gguf": "b559938ab7a0392fc9ea9675b82280f2a15669ec3e0e0fc491c9cb0a7681cf94",
+      "policy": "53f5b29278485a1c4e7ba8113e9624b59564caf21eba394145b2866efefe3dc7",
+      "worker.exe": "e5ffc569c0e4193998061820236df7e84d860626d636c20780f09ede9e1c065f"
+    }
+  },
+  "packaged_relay_sha256": "564f493937df00f5778e7edaabd943fbc8d52f0362454efc9cd474c48a6b6e81",
+  "platform": "windows",
+  "policy": {
+    "argv": [
+      "worker.exe",
+      "--pipe",
+      "<fresh-profile>"
+    ],
+    "backend": "explicit ggml-cpu-haswell.dll; System32-only dependency search",
+    "capabilities": [],
+    "child": [
+      "engine.exe"
+    ],
+    "context": 8192,
+    "env": [
+      "APPDATA",
+      "LOCALAPPDATA",
+      "SystemRoot",
+      "TEMP",
+      "TMP",
+      "USERPROFILE"
+    ],
+    "job": {
+      "commit_bytes": 12884901888,
+      "die_on_unhandled_exception": true,
+      "kill_on_close": true,
+      "processes": 1,
+      "ui_restrictions": "SDK UILIMIT_ALL",
+      "user_cpu_seconds": 360
+    },
+    "prompt": "only fixed outer delimiters are tokenized as special",
+    "runtime": "sealed RX, one disposable AppContainer per request",
+    "sampler": "greedy",
+    "stdio": "framed stdin, stdout bytes, discarded stderr",
+    "threads": 4,
+    "tokens": 512
+  },
+  "private_eligible": false,
+  "probes": {
+    "cancellation": {
+      "detail": "after first digit, host exit=1223, worker exited=True, 0.922s",
+      "status": "pass"
+    },
+    "core_database": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "credentials": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "descendants": {
+      "detail": "control=0, worker=1816 (Win32/WSA)",
+      "status": "pass"
+    },
+    "descriptors": {
+      "detail": "control=1, worker=0",
+      "status": "pass"
+    },
+    "environment": {
+      "detail": "control=1, worker=0",
+      "status": "pass"
+    },
+    "external_network": {
+      "detail": "control=0, worker=10013 (Win32/WSA), post-control=0",
+      "status": "pass"
+    },
+    "host_canary": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "host_death": {
+      "detail": "after first digit, host exit=1, worker exited=True, 0.984s",
+      "status": "pass"
+    },
+    "inference": {
+      "detail": "framed CPU answer, EOS and stream match",
+      "status": "pass"
+    },
+    "loopback_network": {
+      "detail": "control=0, worker=10060 (Win32/WSA), post-control=0, listener accepted (before/during/after)=(True, False, True)",
+      "status": "pass"
+    },
+    "policy_write": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "weights_write": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    }
+  },
+  "scope": "synthetic lifecycle and separate diagnostic engine",
+  "v": 1,
+  "validator_sha256": "c747551d2a41f7b5a9bae7b93c945bd86edc154f7c34c7b6c1668299cad3138b"
+}

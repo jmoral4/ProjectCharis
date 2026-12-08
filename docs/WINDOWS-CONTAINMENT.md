@@ -1,6 +1,9 @@
 # Windows CPU containment experiment
 
-[Current diagnostic](evidence/2026-12-08-containment/windows-denials.json) · 8 December 2026
+[Current diagnostic](evidence/2026-12-08-containment/windows-bound.json) · 8 December 2026
+
+Read [packaged evidence binding](WINDOWS-RELAY-EVIDENCE.md) before pairing.
+Older pins are incompatible with the packaged runtime.
 
 **Synthetic only.** The default Windows Relay uses the separately managed
 loopback provider. No private dispatch path consumes this report.
@@ -93,9 +96,9 @@ prompt and set `GGUF` as above. Use a fresh report path.
 
 ```bat
 scripts\build-windows-worker.cmd
+python scripts\build-relay.py
 python -m unittest tests.test_windows_contained_provider tests.test_windows_containment
 python scripts\validate-windows-containment.py --adapter --model "%GGUF%" --report relay\dist\containment\adapter.json
-python scripts\build-relay.py
 ```
 
 Without a peer, the validator runs three lifecycle checks and returns 2
@@ -137,8 +140,9 @@ read/execute-only. Each request gets a new capability-free AppContainer SID
 with read/execute access; its grant is removed and profile deleted on exit.
 The paired digest covers the staged files, policy, adapter and ACL helper
 source, OS build and revision, and a hash of the six selected
-environment values. It excludes system DLL bytes, the surrounding Python
-interpreter and Core. Inventory checks metadata. Relay holds all staged
+environment values. It also covers the Relay archive, Python executable
+and Python DLL. It excludes system DLL bytes, the Python standard library
+and Core. Inventory checks metadata. Relay holds all staged
 files open without write/delete sharing for the managed session, including
 the wait between verification and delivery. It rehashes them before returning
 the protocol 5 receipt and again before launch. The launcher uses the same

@@ -13,10 +13,12 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import uuid
+import zipimport
 
 from .provider import MAX_MESSAGE_BYTES, OutputLimitExceeded, ProviderError, encode_request
 from .errors import StoreError
@@ -75,13 +77,51 @@ def os_build():
         return f"{platform.version()}.{winreg.QueryValueEx(key, 'UBR')[0]}"
 
 
-def binding(files, launch_env=None):
+def image_path(handle):
+    get_name = ctypes.WinDLL("kernel32", use_last_error=True).GetModuleFileNameW
+    get_name.argtypes = [W.HMODULE, W.LPWSTR, W.DWORD]
+    get_name.restype = W.DWORD
+    buffer = ctypes.create_unicode_buffer(32768)
+    if not 0 < get_name(handle, buffer, len(buffer)) < len(buffer):
+        raise ProviderError("Cannot identify Python image")
+    return Path(buffer.value)
+
+
+def host_binding(stack):
+    from . import windows_security as security
+    if not isinstance(__loader__, zipimport.zipimporter):
+        # Offline source fixtures must never yield a packaged runtime digest.
+        return {"kind": "source-only"}
+    if (os.name != "nt" or not sys.flags.isolated or not sys.flags.no_site
+            or sys.flags.optimize or sys.implementation.name != "cpython"):
+        raise ProviderError("Managed Relay requires isolated Windows CPython (-I -S)")
+    paths = {"archive": Path(__loader__.archive), "python": image_path(None),
+             "python_dll": image_path(sys.dllhandle)}
+    result = {"kind": "windows-zipapp-v1", "python_version": sys.version, "flags": ["-I", "-S"]}
+    for key, path in paths.items():
+        if not path.is_absolute() or len(path.drive) != 2 or not path.drive[0].isalpha():
+            raise ProviderError("Expected local Relay image")
+        stack.enter_context(security.parent_handles(path))
+        require_plain_file(path)
+        stream = stack.enter_context(locked(path))
+        import msvcrt
+        security._check_type(msvcrt.get_osfhandle(stream.fileno()), security.api()[1], False)
+        limit = (2 if key == "archive" else 64) << 20
+        if not 0 < os.fstat(stream.fileno()).st_size <= limit:
+            raise ProviderError("Unexpected Relay image size")
+        result[key + "_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return result
+
+
+def binding(files, launch_env=None, *, stack=None):
     from . import windows_security
     if files.get("model.gguf") != WEIGHTS:
         raise ProviderError("Unexpected model digest")
+    with ExitStack() as temporary:
+        host = host_binding(stack if stack is not None else temporary)
     source = __loader__.get_data(__file__)
     acl_source = windows_security.__loader__.get_data(windows_security.__file__)
-    return {"runtime_files": files, "policy_sha256": fingerprint(POLICY),
+    return {"runtime_files": files, "policy_sha256": fingerprint(POLICY), "host": host,
             "os_version": os_build(),
             "environment_sha256": fingerprint(environment() if launch_env is None else launch_env),
             "adapter_sha256": hashlib.sha256(source).hexdigest(),
@@ -334,7 +374,7 @@ class Contained:
             files = {p.name: p for p in self.runtime.iterdir()}
             if set(files) != set(RUNTIME_FILES):
                 raise ProviderError("Unexpected staged runtime inventory")
-            current = binding(hash_files(files, cancel, stack), launch_env)
+            current = binding(hash_files(files, cancel, stack), launch_env, stack=stack)
             if PREFIX + fingerprint(current) != self.endpoint:
                 raise ProviderError("Contained runtime binding changed")
             yield current

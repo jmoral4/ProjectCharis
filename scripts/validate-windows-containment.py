@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import runpy
 import select
 import shutil
 import socket
@@ -23,7 +24,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "relay/dist/containment"
-sys.path.insert(0, str(ROOT))
+if __name__ != "__qualified__":
+    sys.path.insert(0, str(ROOT))
 from charis import windows_contained as cpu
 DENIALS = {"host_canary": {5}, "core_database": {5}, "policy_write": {5}, "weights_write": {5},
            "credentials": {5, 1168, 1312}, "loopback_network": {10013}, "external_network": {10013},
@@ -255,6 +257,8 @@ def validate_adapter(args):
     if args.report.exists():
         raise FileExistsError("Choose a fresh report path")
     manifest = cpu.inspect(BUILD, args.model)
+    if manifest["host"]["kind"] != "windows-zipapp-v1":
+        raise ValueError("Qualification requires the packaged Windows Relay")
     endpoint = cpu.PREFIX + cpu.fingerprint(manifest)
     probes = classify({}, {}, {}, (False, False, False))
     diagnostic = None
@@ -283,6 +287,7 @@ def validate_adapter(args):
         report = dict(v=1, platform="windows", scope="synthetic lifecycle and separate diagnostic engine"
                       if diagnostic else "synthetic lifecycle only", private_eligible=False, probes=probes,
                       diagnostic_engine_sha256=diagnostic,
+                      packaged_relay_sha256=manifest["host"]["archive_sha256"],
                       completed_at=datetime.now(timezone.utc).isoformat(), manifest=manifest,
                       policy=cpu.POLICY, validator_sha256=digest(Path(__file__)),
                       binding=dict(executable_sha256=files["engine.exe"], model_sha256=files["model.gguf"],
@@ -319,4 +324,17 @@ def main():
 
 
 if __name__ == "__main__":
+    if os.name != "nt" or "--help" in sys.argv or "-h" in sys.argv:
+        raise SystemExit(main())
+    package = BUILD.parent / "charis-relay.pyz"
+    builder = runpy.run_path(str(ROOT / "scripts/build-relay.py"))
+    # The parent checks all bytes before import and pins the archive through
+    # child exit. Use a fresh interpreter so no checkout module is cached.
+    with builder["verified_archive"](package):
+        raise SystemExit(subprocess.call([
+            builder["interpreter"](), "-I", "-S", "-c",
+            "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); sys.argv.pop(0); "
+            "runpy.run_path(sys.argv[0],run_name='__qualified__')",
+            str(package), str(Path(__file__).resolve()), *sys.argv[1:]]))
+elif __name__ == "__qualified__":
     raise SystemExit(main())
