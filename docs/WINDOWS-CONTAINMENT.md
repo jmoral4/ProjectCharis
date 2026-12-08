@@ -181,6 +181,52 @@ reconnection, reviewer isolation and revocation.
 python scripts/smoke-windows-relay.py --contained $endpoint --model mistral-nemo:contained-cpu --gguf $gguf
 ```
 
+### Protocol 5 results on 8 December 2026
+
+At `eafb979`, Windows build 10.0.26300.10075, Python 3.12.11 and an
+AMD Ryzen 9 7900X ran the [native lifecycle checks](evidence/2026-12-08-containment/windows-protocol5.json)
+with the b13077 AVX2 DLL and Mistral Nemo. The worker returned `42` with
+matching stream and end-of-generation. After the first generated digit,
+cancellation stopped the engine in 1.172 seconds and killing the launcher
+stopped it in 0.843 seconds. Ten denial controls remain unverified. The
+report omits the environment hash and cannot authorize a deployment.
+
+The packaged Windows loopback run rejected an incorrect certificate and a
+wrong runtime pin. The latter left no queue item, turn or request. The valid
+run returned the marker, rejected repeat approval, cancelled an active
+stream and reconnected with a fresh peer. A separately approved reviewer
+completed without streaming its operation. Core revoked the device and
+the packaged Relay disconnected. All 14 packaged Python modules matched
+their checkout bytes. The seven staged executable and library digests
+matched the native report.
+
+The Windows journal recorded seven distinct terminal attempt IDs for the
+Mac LAN exercise, including a separate reviewer run. The earlier baseline
+journal had five. These counts include interrupted attempts. They do not
+establish successful delivery. Both Relay supervisors exited cleanly.
+Windows verified removal of the two disposable credentials and found no
+remaining staged runtime, test profile, worker or engine. The local
+invitation key and journals were removed.
+
+On `903200e` (test-only changes after `eafb979`), Windows ran
+`python -m unittest discover -s tests -v` from an x64 MSVC shell with
+`CHARIS_OPENSSL` and `CHARIS_GITLEAKS` set. Of 288 tests, 223 passed and
+65 skipped, including POSIX owner sockets, native Mac checks and a Windows
+ownership check requiring an elevated token. Earlier discovery exposed
+environment mocks that removed empty Git configuration values in Windows
+child processes. Isolated mocks fixed the two validation failures. The
+Release WPF build, headless Windows contracts and packaged HTTP fixture
+smoke passed. No interactive desktop approval flow was tested.
+
+Earlier baseline x64 reviewer attempts exceeded 90 seconds, including an
+isolated retry. The new build both selected the pinned AVX2 library and
+asked for a review of at most 40 words. The exercise cannot attribute the
+improvement to either change alone. The job limits, request deadline and
+output validation stayed in force. The non-AVX2 path on this revision,
+GPU execution and unrestricted owner material were not exercised.
+
+### Historical comparison
+
 The historical protocol 3 Windows run rejected a mismatched certificate pin, paired with the
 correct one, reported 8192 tokens with cold-start readiness and returned
 the exact synthetic answer 42 with matching streamed text. The peer
