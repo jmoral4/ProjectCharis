@@ -150,10 +150,22 @@ class Relay:
             except (OSError, http.client.HTTPException, StoreError, ProviderError): ready, capacity = False, None
             loaded = ready and not isinstance(self.adapter, cpu.Contained)
             revision += 1
-            await self.send(message("inventory", revision=revision, model=self.config["model"],
-                                    loaded=loaded, ready=ready, context_tokens=capacity, roles=self.roles))
+            report = message("inventory", revision=revision, model=self.config["model"],
+                             loaded=loaded, ready=ready, context_tokens=capacity, roles=self.roles)
+            if isinstance(self.adapter, cpu.Contained):
+                report.update(kind="managed_inventory", runtime=self.adapter.runtime_digest())
+            await self.send(report)
             await self.send(message("ping"))
             await asyncio.sleep(HEARTBEAT_SECONDS)
+
+    def check_payload(self, value):
+        payload = decode(value["payload"].encode())
+        required = {"v", "request_id", "objective", "input", "checkpoint"}
+        if (type(payload) is not dict or not required <= set(payload) <= required | {"work"}
+                or type(payload["v"]) is not int or payload["v"] != 1
+                or payload["request_id"] != value["request_id"]):
+            raise ProtocolError("Invalid inference envelope")
+        return envelope_role(payload)
 
     async def execute(self, value):
         request_id = value["request_id"]
@@ -173,6 +185,22 @@ class Relay:
                 raise
         worker = None
         try:
+            if cancel.is_set():
+                raise ProviderError("Cancelled")
+            bound = value["kind"] == "prepare"
+            if bound:
+                worker = asyncio.create_task(asyncio.to_thread(
+                    self.adapter.verify_binding, value["runtime"], cancel))
+                await asyncio.wait_for(asyncio.shield(worker), 45)
+                if cancel.is_set():
+                    raise ProviderError("Cancelled")
+                self.delivery = loop.create_future()
+                await self.send(dict(value, kind="bound"), cancel=cancel)
+                dispatch = await asyncio.wait_for(self.delivery, 10)
+                if (any(dispatch[k] != value[k] for k in ("request_id", "runtime", "role", "model"))
+                        or self.check_payload(dispatch) != value["role"]):
+                    raise ProtocolError("Managed attempt changed")
+                value = dispatch
             # HTTP requires a resident model. A managed CPU pairing opts into cold starts.
             ready, _ = await asyncio.to_thread(self.inventory)
             if cancel.is_set():
@@ -181,8 +209,10 @@ class Relay:
                 terminal = message("error", request_id=request_id, reason="model_unavailable")
             else:
                 await self.send(message("ack", request_id=request_id))
-                worker = asyncio.create_task(asyncio.to_thread(self.adapter.complete, value["payload"].encode(),
-                    model=self.config["model"], cancel=cancel, on_chunk=chunk))
+                complete = self.adapter.complete_bound if bound else self.adapter.complete
+                options = {"expected": value["runtime"]} if bound else {}
+                worker = asyncio.create_task(asyncio.to_thread(complete, value["payload"].encode(),
+                    model=self.config["model"], cancel=cancel, on_chunk=chunk, **options))
                 done, _ = await asyncio.wait((worker,), timeout=value["timeout"])
                 if not done:
                     raise TimeoutError
@@ -202,6 +232,7 @@ class Relay:
                     self.adapter.cancel(request_id)
                 await asyncio.gather(worker, return_exceptions=True)
             self.db.execute("UPDATE attempts SET state='finished_or_uncertain' WHERE id=?", (request_id,))
+            self.delivery = None
             self.cancel = None; self.request_id = None
         # A terminal frame lets Core dispatch again. Journal and release the
         # actual worker first, not merely its asyncio waiter.
@@ -213,7 +244,7 @@ class Relay:
             raise JournalFull()
         reader, writer = await connect(self.config, self.tls)
         self.send = Sender(writer)
-        self.job = None
+        self.job = self.delivery = None
         heartbeat = None
         def finish_task(task):
             if not task.cancelled() and task.exception() is not None:
@@ -232,7 +263,14 @@ class Relay:
             while True:
                 value = await read(reader)
                 if value["kind"] == "pong": continue
-                if value["kind"] != "dispatch": raise ProtocolError("Unexpected Core operation")
+                if value["kind"] == "bound_dispatch":
+                    if self.delivery is None or self.delivery.done():
+                        raise ProtocolError("No verified runtime reservation")
+                    self.delivery.set_result(value)
+                    continue
+                managed = isinstance(self.adapter, cpu.Contained)
+                if value["kind"] != ("prepare" if managed else "dispatch"):
+                    raise ProtocolError("Unexpected Core operation")
                 request_id = value["request_id"]
                 if self.db.execute("SELECT 1 FROM attempts WHERE id=?", (request_id,)).fetchone():
                     await self.send(message("error", request_id=request_id, reason="uncertain")); continue
@@ -242,11 +280,8 @@ class Relay:
                     await self.job  # May still be draining its terminal frame.
                 if value["model"] != self.config["model"]:
                     await self.send(message("error", request_id=request_id, reason="model_unavailable")); continue
-                payload = decode(value["payload"].encode())
-                if (type(payload) is not dict or not {"v", "request_id", "objective", "input", "checkpoint"} <= set(payload) <= {"v", "request_id", "objective", "input", "checkpoint", "work"}
-                        or type(payload["v"]) is not int or payload["v"] != 1 or payload["request_id"] != request_id):
-                    raise ProtocolError("Invalid inference envelope")
-                if envelope_role(payload) not in self.roles:
+                role = value["role"] if managed else self.check_payload(value)
+                if role not in self.roles:
                     await self.send(message("error", request_id=request_id, reason="unsupported_role")); continue
                 if remaining == 0:
                     raise JournalFull()
@@ -259,6 +294,8 @@ class Relay:
         finally:
             if heartbeat:
                 heartbeat.cancel()
+            if self.delivery is not None and not self.delivery.done():
+                self.delivery.cancel()
             if self.cancel:
                 self.cancel.set(); self.adapter.cancel(self.request_id)
             writer.close()
