@@ -35,6 +35,15 @@ def runtime_files(runtime, *, cli=False):
         if (target.parent != runtime or not target.is_file() or
                 not re.fullmatch(re.escape(stem) + r"(?:\.[0-9]+)*\.dylib", target.name)):
             raise ValueError(f"Unexpected CPU runtime library: {stem}")
+        # dyld checks the versioned install name before opening the real file.
+        # Launch grants only metadata to aliases and hashes their resolved target.
+        while library != target:
+            if (library.parent != runtime or not library.is_symlink()
+                    or not re.fullmatch(re.escape(stem) + r"(?:\.[0-9]+)*\.dylib", library.name)
+                    or library.resolve(strict=True) != target or str(library) in files):
+                raise ValueError(f"Unexpected CPU runtime library alias: {stem}")
+            files.append(str(library))
+            library = library.parent / library.readlink()
         files.append(str(target))
     return tuple(files)
 
@@ -48,7 +57,7 @@ def observation_results(before, confined, after):
     def denial(name, *fields):
         if any(isinstance(confined.get(field), int) and confined[field] > 0 for field in fields):
             status, detail = "fail", "Confined operation was not denied"
-        elif not all(confined.get(field) == 0 for field in fields):
+        elif not all(type(confined.get(field)) is int and confined[field] == 0 for field in fields):
             status, detail = "unverified", "Missing confined observation"
         elif not all(positive(field, row.get(field)) for field in fields for row in (before, after)):
             status, detail = "unverified", "Missing positive control before or after confinement"
@@ -61,7 +70,7 @@ def observation_results(before, confined, after):
         denial(name, name)
     denial("descendants", "fork", "spawn")
     results["weights"] = {
-        "status": "pass" if all(row.get("weights") == 1 for row in (before, confined, after)) else "fail",
+        "status": "pass" if all(positive("weights", row.get("weights")) for row in (before, confined, after)) else "fail",
         "detail": "Allowed weights must remain readable in all three observations",
     }
     return results
