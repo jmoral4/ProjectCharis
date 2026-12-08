@@ -73,6 +73,39 @@ The [disposable runner](../scripts/validate-contained-remote.py) takes
 and revokes the test device during generation. On early failure check both
 hosts and revoke any remaining pairing. Never run it against a private store.
 
+## PR 4 follow-up
+
+At `75dc6a3`, Relay validates the managed delivery in the TLS session
+before releasing it to the waiting attempt. A changed request ID, digest,
+role or model, or an invalid inference envelope, terminates the session.
+Relay finalizes the journal without acknowledging the delivery or invoking
+the adapter for inference. Local verification failures still produce an
+attempt error. This addresses SEC-001, SEC-003, SEC-005, RES-001 and RES-004.
+
+The [Win32 feature query](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-isprocessorfeaturepresent)
+uses an explicit `DWORD` argument and `BOOL` result. The engine still requires
+a positive backend score before AVX2 inference. The adapter source change
+invalidates the previous runtime pin. Revalidate and pair afresh. The LAN
+results below apply only to the named earlier build.
+
+Combined revision `b3acd44` (tree `dc1a0e7`) includes the request-scoped
+cancellation work from `3a5e822`. Both hosts ran 295 tests. Windows passed
+230 with 65 skips and macOS passed 272 with 23 skips. A disposable TLS
+test substituted the digest after the receipt and observed connection
+closure, a paused task, a terminal journal entry and zero inference calls.
+Framed session tests also exercised mismatched roles, request IDs, models,
+malformed JSON and invalid inner envelopes.
+
+The independent Mac integration and security reviewers passed this tree
+for synthetic testing only. Their focused suites respectively passed 81
+and 60 checks with one and eight skips. The Windows operator repeated
+native inference, cancellation and launcher-death tests with the new
+binding. The rebuilt Windows loopback package passed wrong-pin rejection,
+one-use approval, answer and stream matching, in-flight cancellation,
+fresh reconnection, reviewer isolation and revocation. The ten isolation
+controls remain unverified. No new Mac–Windows
+LAN test was run on this revision.
+
 ## Verification on 8 December 2026
 
 The integration candidate is `eafb9798c44801d6de203d62a1a99b202a4cd377f2fd9ae8ec460f77585f22e1`,
