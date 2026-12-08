@@ -71,6 +71,9 @@ int main() {
 #define API(name) auto name = symbol<decltype(&::llama_##name)>(llama, "llama_" #name)
 #else
     // Link the pinned CPU backend directly on POSIX.
+    // Merely linking does not register a dynamic backend. Avoid directory
+    // discovery (and accidentally loading GPU/RPC backends) under confinement.
+    ggml_backend_register(ggml_backend_cpu_reg());
 #define API(name) auto name = &::llama_##name
 #endif
     API(backend_init);
@@ -87,6 +90,10 @@ int main() {
     API(token_to_piece);
     backend_init();
     auto mp = model_default_params();
+#ifndef _WIN32
+    ggml_backend_dev_t cpu_only[] = {nullptr};
+    mp.devices = cpu_only;
+#endif
     mp.n_gpu_layers = 0;
     auto model = model_load_from_file("model.gguf", mp);
     if (!model) return 4;
@@ -100,6 +107,10 @@ int main() {
     cp.n_ctx = context;
     cp.n_batch = 512;
     cp.n_threads = cp.n_threads_batch = 4;
+#ifndef _WIN32
+    cp.offload_kqv = false;
+    cp.op_offload = false;
+#endif
     auto ctx = init_from_model(model, cp);
     auto sampler = sampler_init_greedy();
     if (!ctx || !sampler) return 4;
