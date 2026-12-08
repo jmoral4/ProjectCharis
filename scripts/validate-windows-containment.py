@@ -156,8 +156,11 @@ def validate_adapter(args):
         chunks = []
         request = dict(v=1, request_id=uuid.uuid4().hex, objective="Answer only with the number 42.",
                        input="", checkpoint=None)
-        response = adapter.complete(cpu.encode_request(request), model=cpu.MODEL,
-                                    cancel=threading.Event(), on_chunk=chunks.append)
+        pin = endpoint.removeprefix(cpu.PREFIX)
+        cancel = threading.Event()
+        adapter.verify_binding(pin, cancel)
+        response = adapter.complete_bound(cpu.encode_request(request), model=cpu.MODEL,
+                                          cancel=cancel, on_chunk=chunks.append, expected=pin)
         value = json.loads(response)
         ok = (value["request_id"] == request["request_id"] and value["op"] == "answer"
               and value["text"] == "".join(chunks) and value["text"].strip() == "42")

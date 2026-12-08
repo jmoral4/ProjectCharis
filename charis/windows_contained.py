@@ -59,14 +59,15 @@ def os_build():
         return f"{platform.version()}.{winreg.QueryValueEx(key, 'UBR')[0]}"
 
 
-def binding(files):
+def binding(files, launch_env=None):
     from . import windows_security
     if files.get("model.gguf") != WEIGHTS:
         raise ProviderError("Unexpected model digest")
     source = __loader__.get_data(__file__)
     acl_source = windows_security.__loader__.get_data(windows_security.__file__)
     return {"runtime_files": files, "policy_sha256": fingerprint(POLICY),
-            "os_version": os_build(), "environment_sha256": fingerprint(environment()),
+            "os_version": os_build(),
+            "environment_sha256": fingerprint(environment() if launch_env is None else launch_env),
             "adapter_sha256": hashlib.sha256(source).hexdigest(),
             "acl_helper_sha256": hashlib.sha256(acl_source).hexdigest(), "model": MODEL}
 
@@ -250,9 +251,10 @@ def managed(build, model, endpoint):
         with cleanup(lambda: runtime_acl([runtime], writable=True)):
             adapter = Contained(runtime, endpoint)
             runtime_acl(adapter.paths)
+            # Keep the verified set pinned across prepare, network waits and
+            # launch. Per-attempt checks still rehash and check OS and policy.
             with adapter.verified(None):
-                pass
-            yield adapter
+                yield adapter
 
 
 def prompt(payload):
@@ -310,15 +312,40 @@ class Contained:
         return (os_build(), environment(), {p.name: stamp(p) for p in self.runtime.iterdir()})
 
     @contextmanager
-    def verified(self, cancel):
+    def verified(self, cancel, launch_env=None):
         with ExitStack() as stack:
             files = {p.name: p for p in self.runtime.iterdir()}
             if set(files) != set(RUNTIME_FILES):
                 raise ProviderError("Unexpected staged runtime inventory")
-            current = binding(hash_files(files, cancel, stack))
+            current = binding(hash_files(files, cancel, stack), launch_env)
             if PREFIX + fingerprint(current) != self.endpoint:
                 raise ProviderError("Contained runtime binding changed")
             yield current
+
+    def runtime_digest(self):
+        """A pairing pin for comparison only. Never evidence of authorization."""
+        validate_endpoint(self.endpoint, MODEL)
+        return self.endpoint.removeprefix(PREFIX)
+
+    def _check_expected(self, expected, cancel):
+        if cancel.is_set() or not self.usable:
+            raise ProviderError("Contained runtime unavailable")
+        if type(expected) is not str or expected != self.runtime_digest():
+            raise ProviderError("Unexpected contained runtime pin")
+
+    def verify_binding(self, expected, cancel):
+        """Prepare without receiving any inference material or starting a worker."""
+        self._check_expected(expected, cancel)
+        with self.lock:
+            if self.active:
+                raise ProviderError("Contained runtime busy")
+            self.active = (None, cancel)
+        try:
+            with self.verified(cancel):
+                self._check_expected(expected, cancel)
+        finally:
+            with self.lock:
+                self.active = None
 
     def inventory(self):
         # Cold-start capacity. A full digest check also runs before every launch.
@@ -333,13 +360,13 @@ class Contained:
         self.usable = False
 
     @contextmanager
-    def request_runtime(self, request_id, cancel):
+    def request_runtime(self, request_id, cancel, launch_env=None):
         with self.lock:
             if self.active or not self.usable:
                 raise ProviderError("Contained runtime unavailable")
             self.active = (request_id, cancel)
         try:
-            with self.verified(cancel):
+            with self.verified(cancel, launch_env):
                 if cancel.is_set():
                     raise ProviderError("Cancelled")
                 name = "Charis.Test." + uuid.uuid4().hex
@@ -358,13 +385,18 @@ class Contained:
                 self.active = None
 
     def complete(self, payload, *, model, cancel, on_chunk):
+        return self.complete_bound(payload, model=model, cancel=cancel, on_chunk=on_chunk,
+                                   expected=self.runtime_digest())
+
+    def complete_bound(self, payload, *, model, cancel, on_chunk, expected):
         validate_endpoint(self.endpoint, model)
+        self._check_expected(expected, cancel)
         request, frame = prompt(payload)
-        with self.request_runtime(request["request_id"], cancel) as name:
-            if cancel.is_set():
-                raise ProviderError("Cancelled")
+        launch_env = environment()
+        with self.request_runtime(request["request_id"], cancel, launch_env) as name:
+            self._check_expected(expected, cancel)
             with subprocess.Popen([self.runtime / "worker.exe", "--pipe", name],
-                                  cwd=self.runtime, env=environment(), stdin=subprocess.PIPE,
+                                  cwd=self.runtime, env=launch_env, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   creationflags=subprocess.CREATE_NO_WINDOW) as host:
                 try:
