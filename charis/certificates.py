@@ -26,7 +26,8 @@ def openssl(*args, input=None):
     environment = {key: os.environ[key] for key in ("PATH", "SystemRoot", "TEMP", "TMP") if key in os.environ}
     try:
         return subprocess.run([executable, *map(str, args)], capture_output=True, check=True,
-                              timeout=10, env=environment, input=input).stdout
+                              # Never let OpenSSL inherit the owner's live command pipe.
+                              timeout=10, env=environment, input=input if input is not None else b"").stdout
     except (subprocess.SubprocessError, OSError):
         raise StoreError("Certificate operation failed; verify OpenSSL and certificate input") from None
 
