@@ -1,7 +1,6 @@
 """Portable adapter tests without importing the macOS-only Core service."""
 import http.client
 import json
-import os
 from pathlib import Path
 import socket
 import ssl
@@ -16,7 +15,7 @@ from charis.provider import ProviderError
 
 
 class CancellationTests(unittest.TestCase):
-    def silent_peer(self, headers, *, cancel_request=True, tls=None):
+    def silent_peer(self, headers, *, cancel_request=True, tls=None, cancel_inventory=False):
         # Keep the peer open even after a FIN, as seen with Windows Ollama.
         with socket.create_server(("127.0.0.1", 0)) as listener:
             listener.settimeout(3)
@@ -48,6 +47,18 @@ class CancellationTests(unittest.TestCase):
                     with probe.makefile("rb") as request:
                         self.assertEqual(request.readline(), b"GET /api/ps HTTP/1.1\r\n")
                         http.client.parse_headers(request)
+                    if cancel_inventory:
+                        cancel.set()
+                        provider.cancel("test")
+                        self.assertTrue(done.wait(1), "Preflight waited for the peer to close")
+                        self.assertTrue(errors)
+                        try:
+                            self.assertEqual(probe.recv(1), b"")
+                        except ConnectionResetError:
+                            pass  # Both a reset and EOF indicate the peer was released.
+                        self.assertFalse(provider.connections)
+                        self.assertFalse(provider.sockets)
+                        return
                     probe.sendall(b'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"models":[{"name":"test"}]}')
                 with accept() as peer:
                     peer.settimeout(3)
@@ -78,6 +89,9 @@ class CancellationTests(unittest.TestCase):
                 cancel.set()
                 thread.join(3)
 
+    def test_cancel_during_residency_preflight(self):
+        self.silent_peer(False, cancel_inventory=True)
+
     def test_cancel_before_response_headers(self):
         self.silent_peer(False)
 
@@ -87,16 +101,20 @@ class CancellationTests(unittest.TestCase):
     def test_quiet_model_can_resume_after_poll_interval(self):
         self.silent_peer(True, cancel_request=False)
 
-    @unittest.skipUnless(os.name == "nt", "Windows HTTP and TLS socket polling")
     def test_verified_tls_preserves_quiet_reads_and_cancellation(self):
         with tempfile.TemporaryDirectory() as root:
             cert, key = Path(root) / "cert.pem", Path(root) / "key.pem"
+            # macOS LibreSSL has no req -addext. Use the same portable config everywhere.
+            config = Path(root) / "req.cnf"
+            config.write_text("[req]\ndistinguished_name=dn\nx509_extensions=server\n"
+                              "[dn]\n[server]\nsubjectAltName=IP:127.0.0.1\n")
             openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                     "-nodes", "-days", "1", "-subj", "/CN=loopback-fixture",
-                    "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert)
+                    "-config", config, "-keyout", key, "-out", cert)
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.load_cert_chain(cert, key)
             make_context = ssl.create_default_context
             with patch("charis.local_provider.ssl.create_default_context", side_effect=lambda: make_context(cafile=cert)):
+                self.silent_peer(False, tls=tls, cancel_inventory=True)
                 self.silent_peer(True, tls=tls, cancel_request=False)
                 self.silent_peer(True, tls=tls)

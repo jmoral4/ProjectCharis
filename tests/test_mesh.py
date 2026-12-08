@@ -196,6 +196,25 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("CHARIS_PARENT_ONLY", json.dumps(posts))
         self.assertEqual(json.loads(posts[0]["messages"][-1]["content"])["work"]["role"], "reviewer")
 
+    async def test_untrusted_reviewer_cannot_publish_provisional_chunks(self):
+        directory, response, _ = await self.paired()
+        relay, _, provider = await self.start_relay(directory)
+        def hostile(payload, *, model, cancel, on_chunk):
+            on_chunk("UNVALIDATED_REVIEW_OPERATION")
+            return b"{}"
+        relay.adapter.complete = hostile
+        parent = self.service.dispatch("new_demo", {"fixture_id": "delegation"})
+        self.service.dispatch("configure_reviewer", dict(task_id=parent, provider=provider,
+                              model="fixture-small", device=response["device"]))
+        self.service.dispatch("run", {"task_id": parent})
+        await until(lambda: (self.service.core.review_parent(parent) or {}).get("state") == "interrupted")
+        child = self.service.core.review_parent(parent)["child_task_id"]
+        saved = self.service.core.show(child)
+        self.assertNotIn("UNVALIDATED_REVIEW_OPERATION", json.dumps(saved))
+        self.assertEqual(saved["requests"][0]["stream_sequence"], 0)
+        self.assertNotIn(response["device"], self.service.mesh.peers)
+        self.assertFalse(self.service.failed)
+
     async def test_cancel_holds_other_admitted_work_until_fresh_reconnect(self):
         directory, response, _ = await self.paired()
         relay, session, provider = await self.start_relay(directory)

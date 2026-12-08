@@ -23,6 +23,7 @@ class FixtureServer:
         self.auth_present = []
         self.mode = "answer"
         self.silent_headers = threading.Event()
+        self.trickle_sent = threading.Event()
         self.release_silent = threading.Event()
         self.models = ["fixture-small"]
         self.loaded = True
@@ -43,8 +44,18 @@ class FixtureServer:
                         "models": [{"name": "fixture-small", "digest": "synthetic-digest"}] if fixture.loaded else []
                     }).encode())
                 self.send_response(fixture.ps_status if self.path == "/api/ps" else 200)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers(); self.wfile.write(data)
+                self.send_header("Content-Length", str(len(data) + int(fixture.mode == "short_inventory")))
+                self.end_headers()
+                if fixture.mode == "trickle":
+                    try:
+                        for byte in data:
+                            time.sleep(0.02)
+                            self.wfile.write(bytes([byte]))
+                        fixture.trickle_sent.set()
+                    except OSError:
+                        pass
+                    return
+                self.wfile.write(data)
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fixture.requests.append(("POST", self.path, body))
@@ -181,6 +192,25 @@ class LocalAdapterTests(unittest.TestCase):
         self.server.mode = "capped"
         with self.assertRaises(OutputLimitExceeded):
             self.adapter.complete(json.dumps(request).encode(), model="fixture-small", cancel=threading.Event(), on_chunk=lambda _: None)
+
+    def test_inventory_trickle_cannot_hold_preflight_or_start_generation(self):
+        self.server.mode = "trickle"
+        with patch("charis.local_provider.INVENTORY_TIMEOUT", 0.25):
+            with self.assertRaises(ProviderError):
+                self.adapter.complete(self.payload, model="fixture-small",
+                                      cancel=threading.Event(), on_chunk=lambda _: None)
+        self.assertEqual([row[:2] for row in self.server.requests], [("GET", "/api/ps")])
+        self.assertFalse(self.server.trickle_sent.is_set(), "Client waited for the entire trickled body")
+        self.server.mode = "answer"
+        self.assertIsNotNone(self.adapter.resident_model("fixture-small"))
+
+    def test_short_residency_response_cannot_start_generation(self):
+        self.server.mode = "short_inventory"
+        with self.assertRaises(ProviderError):
+            self.adapter.complete(self.payload, model="fixture-small",
+                                  cancel=threading.Event(), on_chunk=lambda _: None)
+        self.assertEqual([row[:2] for row in self.server.requests], [("GET", "/api/ps")])
+
     def test_only_explicit_loopback_urls_and_safe_credentials(self):
         for endpoint in ("http://localhost:8000/v1", "http://192.0.2.1:8000/v1", "http://127.0.0.1:8000/v1?next=x", "http://user@127.0.0.1:8000/v1", "file:///tmp/v1"):
             with self.subTest(endpoint=endpoint), self.assertRaises(ValueError): LocalProvider(endpoint)
@@ -196,6 +226,7 @@ class LocalAdapterTests(unittest.TestCase):
             with patch("charis.local_provider.http.client.HTTPSConnection", autospec=True) as tls:
                 response = tls.return_value.getresponse.return_value
                 response.status = 200
+                response.length = 0
                 response.read.side_effect = [b'{"data":[{"id":"fixture-small"}]}', b'{"models":[{"name":"fixture-small"}]}']
                 registry.apply_inventory(registry.refresh())
                 for call in tls.call_args_list:

@@ -48,6 +48,7 @@ class Peer:
         self.pending = None
         self.future = None
         self.acked = False
+        self.allow_chunks = False
         self.last_inventory = None
 
 
@@ -265,6 +266,8 @@ class Mesh:
                         peer.acked = True
                     elif kind == "chunk":
                         if not peer.acked: raise ProtocolError("Stream before acknowledgement")
+                        if not peer.allow_chunks:
+                            raise ProtocolError("Structured operations cannot stream provisional text")
                         if not self.core.stream(peer.pending, value["sequence"], value["text"]):
                             raise ProtocolError("Inactive stream")
                     elif kind == "result":
@@ -298,10 +301,12 @@ class Mesh:
                 or time.monotonic() - peer.last_inventory > STALE_SECONDS or peer.pending):
             raise ProviderError("Relay unavailable")
         entry = self.service.registry.entries.get("relay:" + request["device"])
+        role = envelope_role(decode(payload))
         if (not entry or not entry["ready"] or entry["model"] != request["model"]
-                or envelope_role(decode(payload)) not in entry["roles"]):
+                or role not in entry["roles"]):
             raise ProviderError("Relay placement changed before send")
         peer.pending, peer.acked = request["id"], False
+        peer.allow_chunks = role == "answer"
         future = peer.future = asyncio.get_running_loop().create_future()
         try:
             await peer.send(message("dispatch", request_id=request["id"], model=request["model"],
@@ -314,7 +319,7 @@ class Mesh:
                 peer.writer.transport.abort()
             else:
                 future.exception()  # A disconnect can fail the future while dispatch is still draining.
-            peer.pending, peer.future = None, None
+            peer.pending, peer.future, peer.allow_chunks = None, None, False
 
     def cancel(self, device, request_id):
         peer = self.peers.get(device)

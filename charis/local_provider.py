@@ -15,8 +15,12 @@ from .provider import MAX_MESSAGE_BYTES, ProviderError, CapabilityUnavailable, I
 from .wire import ProtocolError, decode
 
 
+INVENTORY_TIMEOUT = 3
+
+
 class _CancellableReads:
-    """Bound Windows cancellation latency without timing out a quiet model."""
+    """Bound discovery across all reads and poll for cancellation on quiet streams."""
+    read_deadline = None
 
     def _poll(self, operation, *args):
         # On Windows shutdown() can leave a pending select asleep until the
@@ -24,6 +28,8 @@ class _CancellableReads:
         # escaping recv_into as a permanent failure of the buffered stream.
         timeout = self.gettimeout()
         deadline = time.monotonic() + timeout
+        if self.read_deadline is not None:
+            deadline = min(deadline, self.read_deadline)
         try:
             while not self.cancelled.is_set():
                 remaining = deadline - time.monotonic()
@@ -42,7 +48,7 @@ class _CancellableReads:
         return self._poll(super().recv_into, *args)
 
 
-class _WindowsHTTPStream(_CancellableReads, socket.socket):
+class _PollingHTTPStream(_CancellableReads, socket.socket):
     def __init__(self, connected, cancel):
         timeout = connected.gettimeout()
         super().__init__(connected.family, connected.type, connected.proto,
@@ -74,14 +80,15 @@ class LocalProvider:
         self.connections = {}
         self.sockets = {}
 
-    def connection(self, timeout, *, cancel=None):
+    def connection(self, timeout, *, cancel=None, deadline=None):
         if self.scheme == "https":
             context = ssl.create_default_context()
-            if os.name == "nt" and cancel is not None:
+            if cancel is not None and (os.name == "nt" or deadline is not None):
                 # Create the TLS socket through the verifying context: never
                 # detach an established TLS session or read its raw transport.
                 class CancellableTLSStream(_CancellableReads, ssl.SSLSocket):
                     cancelled = cancel
+                    read_deadline = deadline
 
                     def do_handshake(self, block=False):
                         return self._poll(super().do_handshake, block)
@@ -97,14 +104,27 @@ class LocalProvider:
             result["Authorization"] = "Bearer " + self.api_key
         return result
 
-    def _read_inventory(self, path):
+    def _read_inventory(self, path, *, cancel=None):
+        # A socket timeout alone resets on every successful read. Bound the
+        # whole exchange, including trickled headers and close-delimited bodies.
+        deadline = time.monotonic() + INVENTORY_TIMEOUT
+        if cancel is None:
+            cancel = threading.Event()
         try:
-            with closing(self.connection(3)) as connection:
+            with closing(self.connection(INVENTORY_TIMEOUT, cancel=cancel, deadline=deadline)) as connection:
+                connection.connect()
+                if self.scheme == "http":
+                    connection.sock = _PollingHTTPStream(connection.sock, cancel)
+                    connection.sock.read_deadline = deadline
+                if cancel.is_set() or time.monotonic() >= deadline:
+                    raise ProviderError("Inventory unavailable")
                 connection.request("GET", path, headers=self.headers())
                 with closing(connection.getresponse()) as response:
                     if response.status != 200:
                         raise ProviderError("Inventory unavailable")
                     raw = response.read(MAX_MESSAGE_BYTES + 1)
+                    if cancel.is_set() or time.monotonic() >= deadline or response.length not in (0, None):
+                        raise ProviderError("Incomplete inventory")
                     if len(raw) > MAX_MESSAGE_BYTES:
                         raise ProviderError("Inventory exceeds limit")
                     return decode(raw)
@@ -118,9 +138,9 @@ class LocalProvider:
             raise ProviderError("Unsupported inventory")
         return {row["id"] for row in data["data"] if isinstance(row, dict) and isinstance(row.get("id"), str)}
 
-    def resident_model(self, model):
+    def resident_model(self, model, *, cancel=None):
         """Exact Ollama running-model record, None if absent; errors mean unknown."""
-        data = self._read_inventory("/api/ps")
+        data = self._read_inventory("/api/ps", cancel=cancel)
         models = data.get("models") if isinstance(data, dict) else None
         if (not isinstance(models, list) or any(
                 not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"]
@@ -193,7 +213,7 @@ class LocalProvider:
         if cancel.is_set():
             raise ProviderError("Cancelled")
         # A catalog listing or a cached inventory poll cannot authorize a load.
-        if self.resident_model(model) is None:
+        if self.resident_model(model, cancel=cancel) is None:
             raise ProviderError("Selected model is not resident")
         connection = self.connection(90, cancel=cancel)
         with self.lock:
@@ -207,7 +227,7 @@ class LocalProvider:
             # Only transfer plain HTTP sockets. TLS sockets own additional
             # encryption state and must never be detached into a raw socket.
             if os.name == "nt" and self.scheme == "http":
-                connection.sock = _WindowsHTTPStream(connection.sock, cancel)
+                connection.sock = _PollingHTTPStream(connection.sock, cancel)
             # getresponse() detaches close-delimited sockets from HTTPConnection.
             # Retain the original socket until the response has been closed.
             with self.lock:
