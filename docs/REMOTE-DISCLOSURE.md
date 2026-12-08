@@ -72,3 +72,99 @@ The [disposable runner](../scripts/validate-contained-remote.py) takes
 `--output` and `--confirm-disposable-synthetic`. It exercises bundled inputs
 and revokes the test device during generation. On early failure check both
 hosts and revoke any remaining pairing. Never run it against a private store.
+
+## Verification on 8 December 2026
+
+The integration candidate is `eafb9798c44801d6de203d62a1a99b202a4cd377f2fd9ae8ec460f77585f22e1`,
+based on the PR #3 merge `df35e88`. No private material was used. Mac Core used
+a disposable store, in-memory signing keys, owner socket and TLS listener.
+The Windows operator independently supplied the certificate and runtime
+fingerprints. Invitations were encrypted to a temporary Windows RSA key.
+No credential, host address, prompt or device identifier is included here.
+
+### Earlier candidate and corrective work
+
+On the baseline x64 backend, the initial Mac Core implementation from
+`5ab6241` accepted the bundled answer with two streamed bytes. The three
+reviewer attempts each reached the 90-second deadline. Grant consumption took
+4.77, 4.90 and 4.60 seconds from dispatch. No reviewer result or provisional
+text was accepted. Two runs overlapped Windows tests and the third had
+exclusive model access. Core rejected a late approval after cancellation.
+Revocation during verification invalidated the active request and approval.
+The prior Relay identity was retired. These observations apply only to that
+run. The AVX2 change also asks for a shorter review, so it cannot isolate
+the performance contribution of either change.
+
+Independent reviewers requested changes on `5ab6241`. Local pin failures
+spent a call and closed a healthy peer. A slow commit could outlast a pin,
+and a failed grant update could prevent cleanup. The owner could also see an
+already spent grant as approved. The corrected path checks before charging,
+checks again after committing, clears the transport reservation before
+fallible grant cleanup and reads the durable decision. The Windows smoke
+runner now uses real Core execution and verifies both request invalidation
+and a different live connection after cancellation.
+
+### Independent handoff
+
+Both reviewers assessed the same `eafb979` candidate in separate agent
+contexts. Neither authored the candidate. Both passed **disposable synthetic
+qualification only**. They reviewed the Windows native path statically.
+The reviews do not approve private data, GPU execution, a second Windows
+host, Windows-hosted approval UI or an expanded release.
+
+- Integration reviewer `/root/integration` traced CLI, storage, TLS, worker
+  binding, recovery and packaged smoke. On macOS, Python unittest modules
+  `test_disclosure`, `test_relay_transport`, `test_validation_safeguards`,
+  `test_windows_contained_provider`, `test_mesh` and `test_restart` passed
+  81 checks with one Windows skip.
+- Security reviewer `/root/security` examined dispatch timing, cleanup,
+  substitution and native backend selection. The reviewer repeated the
+  delayed-commit and denied-update probes on `3037c17` with real SQLite and a
+  controlled writer, then inspected the remaining changes through `eafb979`.
+  Both denials emitted only the material-free prepare frame. A positive
+  control delivered once. The final Mac run of the Windows provider,
+  containment, disclosure runner, Relay transport and validation safeguard
+  tests passed 44 checks with eight skips.
+
+Production eligibility still needs trusted release evidence for the full
+dependency chain, current native isolation and denial probes and an
+independently reviewed private admission policy. A local pin and a matching
+receipt cannot establish those properties. See the [invariant register](SECURITY-INVARIANTS.md).
+
+### Combined Mac–Windows results
+
+On 8 December 2026 the packaged Windows CPU Relay and Mac owner CLI ran
+the reviewed `eafb979` build on separate hosts with fresh identities and
+a new AVX2 binding. The [sanitized LAN report](evidence/2026-12-08-bound-disclosure-lan.json)
+includes an initial scoped reviewer check and the six remote attempts from
+`scripts/validate-contained-remote.py`. All nine runner checks passed.
+
+- A deliberately incorrect pin left the peer connected and created no
+  queue, turn or request. Ordinary chat placement, arbitrary demo input,
+  structured main placement and duplicate disclosure decisions were denied.
+- Three ordinary marker answers completed in 17.1–17.4 seconds. The two
+  reviewers completed in 35.6 and 36.0 seconds, with zero provisional bytes.
+  The first identified the missing expiry check. Both scripted parents
+  resumed. This measures one fixed demo and does not establish model quality.
+- Cancellation and revocation each invalidated a streaming attempt after
+  one byte. The queued marker completed 22.213 seconds after cancellation.
+  Core observed the revoked device disconnected. A subsequent rejected
+  handshake was not observed in this LAN exercise.
+- The seven distinct decisions were consumed once each. The stopped store
+  passed SQLite integrity checking. Core shut down, removing the socket and
+  discarding its in-memory keys. Both invitation listeners exited.
+
+The Mac suite on `eafb979` and the test-only follow-up `903200e` ran 288
+tests each, with 265 passes and 23 Windows skips. Reproduce on macOS with
+`CHARIS_NATIVE_CONTAINMENT_TESTS=1 CHARIS_GITLEAKS=/opt/homebrew/bin/gitleaks /opt/homebrew/bin/python3 -m unittest discover -s tests -v`.
+The test-only follow-up isolates Windows environment mocks. It changes no
+runtime or packaging source. Review decisions above refer to the exact
+runtime candidate. The [Windows procedure](WINDOWS-CONTAINMENT.md) describes
+the native checks and outstanding isolation limits.
+
+The [Windows report](evidence/2026-12-08-containment/windows-protocol5.json)
+records the matching runtime, package digest and three passing lifecycle
+checks. Ten isolation checks remain unverified. Windows confirmed seven
+unique terminal journal entries and no active attempt. Both hosts removed
+their disposable state and pairing material. Windows verified credential,
+profile, worker and staged runtime cleanup.
