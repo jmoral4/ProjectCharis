@@ -1,5 +1,13 @@
 # Contributing to Project Charis
 
+## Before changing behavior
+
+Follow the [security engineering rules](docs/SECURITY-ENGINEERING.md).
+Identify the [invariants](docs/SECURITY-INVARIANTS.md) your change affects
+before implementation. Use the [PR template](.github/pull_request_template.md)
+to record tests, gaps and handoffs. Release and private-access decisions require
+two independent reviews of the combined candidate.
+
 ## Local Core development
 
 Run from the repository root. The current milestone uses only the Python standard

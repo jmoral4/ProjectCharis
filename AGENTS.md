@@ -12,3 +12,21 @@ message with a colon and a space.
 
 Follow [CONTRIBUTING.md](CONTRIBUTING.md) to install the hooks in each clone.
 Fix rejected messages and secret findings before retrying.
+
+## Security and resilience
+
+Follow [Security engineering](docs/SECURITY-ENGINEERING.md) for code, configuration,
+packaging and workflow changes. Before editing, identify affected
+[invariants](docs/SECURITY-INVARIANTS.md), trust boundaries, failure modes and
+planned tests. Record the assessment in the PR or work notes. For documentation
+only, check accuracy, links and scope and explain why runtime tests do not apply.
+
+- Deny unknown or ambiguous operations. Authenticate the peer, verify the exact
+  resources at use and check authorization independently of advertised readiness.
+- Bound input, time and resource use. Isolate workspaces and attempts. Preserve
+  recovery paths, reject late results and clean up on every exit path.
+- Add positive and adversarial regression tests. Assert the forbidden side effect
+  never happened. Record skipped platforms and remaining gaps explicitly.
+- Keep changes reviewable. Report cross-component assumptions and hand off the
+  combined candidate for independent integration and security reviews before
+  release or expansion of private access. Never self-certify those reviews.
