@@ -1,0 +1,122 @@
+{
+  "binding": {
+    "executable_sha256": "6f68f608f6028921a25154d6222d95591bda6e5c7042053f0c2064b6bf29800a",
+    "launch_sha256": "6dd3b8105cde79e4393d974d847124ce1828c9e6df1363951f4bafc072294be8",
+    "model_sha256": "b559938ab7a0392fc9ea9675b82280f2a15669ec3e0e0fc491c9cb0a7681cf94",
+    "os_version": "10.0.26300.10075",
+    "policy_sha256": "7510bb3d662c205b494de274d0ec452f4292a05175ff1ab964d561773cd9164e"
+  },
+  "completed_at": "2026-12-08T18:54:11.377241+00:00",
+  "platform": "windows",
+  "policy": {
+    "container": "new SID per run, no capabilities",
+    "environment": [
+      "APPDATA",
+      "LOCALAPPDATA",
+      "SystemRoot",
+      "TEMP",
+      "TMP",
+      "USERPROFILE"
+    ],
+    "inherit": [
+      "NUL",
+      "stdout pipe",
+      "stderr pipe"
+    ],
+    "job": "atomic, active=1, kill on close",
+    "stage": "RX copies only",
+    "transport": "local CPU, fixed synthetic completion"
+  },
+  "private_eligible": false,
+  "probes": {
+    "cancellation": {
+      "detail": "after first digit, host exit=1223, worker exited=True, 0.718s",
+      "status": "pass"
+    },
+    "core_database": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "credentials": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "descendants": {
+      "detail": "control=0, worker=1816 (Win32/WSA)",
+      "status": "pass"
+    },
+    "descriptors": {
+      "detail": "control=1, worker=0",
+      "status": "pass"
+    },
+    "environment": {
+      "detail": "control=1, worker=0",
+      "status": "pass"
+    },
+    "external_network": {
+      "detail": "control=0, worker=10013 (Win32/WSA), post-control=0",
+      "status": "pass"
+    },
+    "host_canary": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "host_death": {
+      "detail": "after first digit, host exit=1, worker exited=True, 0.703s",
+      "status": "pass"
+    },
+    "inference": {
+      "detail": "fixed counting prompt, exit=0, matched prefix=True",
+      "status": "pass"
+    },
+    "loopback_network": {
+      "detail": "control=0, worker=10060 (Win32/WSA), post-control=0, listener accepted (before/during/after)=[True, False, True]",
+      "status": "pass"
+    },
+    "policy_write": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    },
+    "weights_write": {
+      "detail": "control=0, worker=5 (Win32/WSA)",
+      "status": "pass"
+    }
+  },
+  "runtime_files": {
+    "ggml-base.dll": "3f3ba16b25db7bd7f59f745fd3e75c217b4df37538c2622941369ff3657cea1f",
+    "ggml-cpu-alderlake.dll": "e58b6d5c6baa766deb49d7951c927baf3d1d1e5816acaa855fc1cf753200b093",
+    "ggml-cpu-cannonlake.dll": "905eecf1eee43b90dea07277bc0a3cf3bbd0fc18595afe1cb6f3cec714492550",
+    "ggml-cpu-cascadelake.dll": "ba8bc3305d14e55124710b97629081eff389afb009f0a10b1c31d0d120c36746",
+    "ggml-cpu-cooperlake.dll": "c3ff5c72d427f5d4ad751a0579adca593ba01e20fd7df9858a49255359980f4d",
+    "ggml-cpu-haswell.dll": "17dd5f47e5e020742e9f379214771f344b5e3718ff22b2a4cb563df641de6ce3",
+    "ggml-cpu-icelake.dll": "128d832cb34afdc9b8e13e69ae41b42d73bf6a3cf4a1a5205ba4b97445a0ed9d",
+    "ggml-cpu-ivybridge.dll": "232bca79132db9aaa53bc16b7e6ca40f76385225330b75ec81e1cd40dfc31a5f",
+    "ggml-cpu-piledriver.dll": "a9b87b6d4b20ddfce48c3df66b9de120a19f3ac58ac186fd0b80a32b99d00fef",
+    "ggml-cpu-sandybridge.dll": "1fccf5ad24461677411275b10387f6273e0483b456ac9317e9ba90d80e856600",
+    "ggml-cpu-sapphirerapids.dll": "da21e408be3417bc0efd751817d3fd63c51c8739e402b356c1ae78ca9c1ddad4",
+    "ggml-cpu-skylakex.dll": "6a8573f617263e6be09c8acac9bccf87a259d245e79e10cadce8e0cd7b08836b",
+    "ggml-cpu-sse42.dll": "02aeef1d5c60457df0e0579678c74f5955d5734a3f6a2506590a0a1e1586205c",
+    "ggml-cpu-x64.dll": "529fc6a86670346377e4f9ca818ca7bc01a1cfb900a87cde7459f92ec932ed66",
+    "ggml-cpu-zen4.dll": "420849f4d71e31d0ee18e4f04f4942cdce6a82be46e3876cfe1c038dceb5ebcc",
+    "ggml-rpc.dll": "f615bf05bf3120825d75068e4ec362c37081b41a97d70dd737d4fbd2e9772352",
+    "ggml.dll": "8ebf16017c648039cbe60ee0577f8655913203b396948049a1d86b792db249ff",
+    "libomp.dll": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40",
+    "llama-batched-bench-impl.dll": "fc5538dc3dfba7679fcfa7464278880334bb69b818e92526a41d61238e306be7",
+    "llama-bench-impl.dll": "0af7e14b4893490d9576997e240e8f86598ec5c1d345d9089d4485d6ece759a8",
+    "llama-cli-impl.dll": "a477ee7b7a91045aae712e53d3d45b8a4cf501f70ccbe9e06c3a40866cc3cac1",
+    "llama-common.dll": "634a48e88d6767eb77e22ae0c7cafe5f05e72edf734ad0ca3676bac76aecefbc",
+    "llama-completion-impl.dll": "450dc6cb669e39a3a8b5a002d2620eba982f425a0259b2e3008985827166b264",
+    "llama-completion.exe": "6f68f608f6028921a25154d6222d95591bda6e5c7042053f0c2064b6bf29800a",
+    "llama-fit-params-impl.dll": "56541a85c1cf79215737ec57ebcbf1ecbd4e815b3438545b3b4d39d1535254c3",
+    "llama-perplexity-impl.dll": "0442e0c33979b4b3974e412cc032e8d0c38d4c9711e0a728ba12881180ac69de",
+    "llama-quantize-impl.dll": "0f60b21a0cc770aa58463174d447fc50c75b4cc30cdc11a25a5b227eae0df038",
+    "llama-server-impl.dll": "5ae005e9a773c98585302d403df6c28352af8339795356a095953f08c3c759bd",
+    "llama.dll": "601c16e70bf14825e4694ca9b24e9ef2f2ad02e4253a56684b4b2cc3e2b4969d",
+    "model.gguf": "b559938ab7a0392fc9ea9675b82280f2a15669ec3e0e0fc491c9cb0a7681cf94",
+    "mtmd.dll": "b7d70af58f05d87fc122f208957a5eee2c3b9eab852af9107547c7bf282dac74",
+    "policy": "7510bb3d662c205b494de274d0ec452f4292a05175ff1ab964d561773cd9164e",
+    "worker.exe": "9eccfa175001490e57f0071cd4e073f32db937dad52819f60f2ebecaea443c28"
+  },
+  "v": 1,
+  "validator_sha256": "522457eaeea4f7f837dda5a92ce205a78c3c3113d6ba7b0ee73fbdcc5b681672"
+}
