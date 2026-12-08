@@ -54,5 +54,13 @@ enum FilesystemChecks {
             throw CoreError("Cannot configure the output folder fixture.")
         }
         try expectRejection { _ = try review.write(contents, defaultDirectory: shared) }
+        let linked = root.appendingPathComponent("linked.png")
+        try manager.createSymbolicLink(at: linked, withDestinationURL: first)
+        try expectRejection { _ = try PreviewOutput([linked.path]).write(Data("modified".utf8)) }
+        guard try Data(contentsOf: first) == contents,
+              try manager.destinationOfSymbolicLink(atPath: linked.path) == first.path,
+              try !manager.contentsOfDirectory(atPath: root.path).contains(where: { $0.hasPrefix(".charis-preview-") }) else {
+            throw CoreError("A preview followed a destination link or stranded a staging file.")
+        }
     }
 }

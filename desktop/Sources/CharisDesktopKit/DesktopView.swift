@@ -4,9 +4,6 @@ private let accent = Color(red: 0.15, green: 0.39, blue: 0.34)
 
 public struct DesktopView: View {
     @ObservedObject var store: ChatStore
-    @State private var cancelPrompt = false
-    @State private var cancelChat: Int64?
-    @State private var cancelStore: String?
     public init(store: ChatStore) { self.store = store }
     public var body: some View {
         NavigationSplitView {
@@ -83,15 +80,13 @@ public struct DesktopView: View {
             }.background(Color(nsColor: .textBackgroundColor))
         }
         .tint(accent)
-        .alert("Cancel the selected work?", isPresented: $cancelPrompt) {
-            Button("Keep working", role: .cancel) {}
-            Button("Confirm", role: .destructive) {
-                Task {
-                    if cancelStore == store.storeId, cancelChat == store.selectedId { await store.cancel() }
-                }
-            }
-        } message: {
-            Text("Cancelling a chat discards its queued work. For a reviewer, this skips the review. This cannot be undone.")
+        .alert(item: $store.cancellation) { shown in
+            Alert(title: Text("Cancel the selected work?"),
+                  message: Text("Cancelling a chat discards its queued work. For a reviewer, this skips the review. This cannot be undone."),
+                  primaryButton: .cancel(Text("Keep working")),
+                  secondaryButton: .destructive(Text("Confirm")) {
+                      Task { await store.confirmCancellation(shown) }
+                  })
         }
         .sheet(isPresented: $store.settingsPresented) {
             VStack(alignment: .leading, spacing: 18) {
@@ -188,7 +183,7 @@ public struct DesktopView: View {
                     }
                     if !["cancelled", "completed"].contains(chat.lifecycleState) {
                         Button {
-                            cancelChat = chat.id; cancelStore = store.storeId; cancelPrompt = true
+                            store.requestCancellation()
                         } label: { Label(chat.parentTaskId == nil ? "Cancel" : "Skip review", systemImage: "stop.circle") }
                             .disabled(store.busy || !store.connected)
                     }

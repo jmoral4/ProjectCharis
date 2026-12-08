@@ -45,6 +45,8 @@ public protocol CoreTransport: Sendable {
 }
 
 public actor CoreClient: CoreTransport {
+    package static let peerChanged = "Core changed between requests. Reconnect before retrying."
+    private var pingedPeer: Data?
     public let stateDirectory: String
     public init(stateDirectory: String) { self.stateDirectory = stateDirectory }
 
@@ -88,6 +90,18 @@ public actor CoreClient: CoreTransport {
         guard connected == 0 else { throw CoreError("Core is not connected. Start Core for this state folder, then reconnect.") }
         var uid: uid_t = 0, gid: gid_t = 0
         guard getpeereid(fd, &uid, &gid) == 0, uid == getuid() else { throw CoreError("The Core connection does not belong to your account.") }
+        // Every call opens a new socket. Another Core under this same account
+        // could have replaced the previous listener since the last refresh.
+        // Compare the kernel audit token (including PID generation) on the
+        // connected descriptor before writing even the frame header.
+        var token = audit_token_t()
+        var tokenSize = socklen_t(MemoryLayout<audit_token_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenSize) == 0,
+              tokenSize == MemoryLayout<audit_token_t>.size else {
+            throw CoreError("Cannot verify the Core process identity.")
+        }
+        let peer = withUnsafeBytes(of: &token) { Data($0) }
+        guard command == "ping" || peer == pingedPeer else { throw CoreError(Self.peerChanged) }
         let raw = try JSONEncoder().encode(JSONValue.object(["v": .int(2), "command": .string(command), "args": .object(args)]))
         guard raw.count <= 512 * 1024 else { throw CoreError("This command is too large.") }
         var size = UInt32(raw.count).bigEndian
@@ -99,6 +113,12 @@ public actor CoreClient: CoreTransport {
         let result = try JSONDecoder().decode(JSONValue.self, from: read(fd, Int(length)))
         guard result["v"] == .int(2), case .bool(let ok) = result["ok"] else { throw CoreError("Incompatible Core response. Restart Core and update clients.") }
         guard ok else { throw CoreError(result["error"].string ?? "Core could not handle that command.") }
+        if command == "ping" {
+            guard let identity = result["result"]["store_id"].string, !identity.isEmpty else {
+                throw CoreError("Core did not return a store identity.")
+            }
+            pingedPeer = peer
+        }
         return result["result"]
     }
 

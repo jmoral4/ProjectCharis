@@ -52,7 +52,12 @@ The connection button at the bottom of the sidebar changes the state folder. Tha
 explicit preference is saved locally; transcripts and drafts are not copied into
 a Desktop cache. A normal reconnect continues each in-memory event cursor. A fresh
 app launch reconstructs transcripts from committed events, then continues from its
-last displayed sequence. A Core store identity change clears the in-memory cache.
+last displayed sequence. A Core store identity change clears reviewer fields,
+cached selection and cancellation prompts. In-memory drafts are restored only
+for the same store identity. Desktop binds each request to the kernel audit
+token of the Core process that answered its latest ping. If a different Core
+appears at the same socket path, Desktop refuses the request before sending
+it. Refresh the connection and inspect the selected workspace before retrying.
 
 The build script packages the release binary in `desktop/dist/Charis.app`,
 ad-hoc signs it and verifies the bundle with `codesign --verify --strict`
@@ -242,7 +247,9 @@ inventory loss and cancellation. They do not contact any existing inference serv
 The native checks cover transcript cursors, duplicate and cross-chat events,
 provisional-answer replacement, inert text and draft isolation. The native/Core
 exercise starts two chats, reconstructs an active transcript in a fresh native
-model, cancels one chat and observes the other finish. A separate `CharisPreview`
+model, cancels one chat and observes the other finish. A second exercise
+replaces the Core and state folder at the same pathname between ping and
+submission, then verifies that the replacement has no tasks. A separate `CharisPreview`
 executable renders the real SwiftUI view using labelled synthetic fixture content
 for layout inspection. In a logged-in macOS session:
 

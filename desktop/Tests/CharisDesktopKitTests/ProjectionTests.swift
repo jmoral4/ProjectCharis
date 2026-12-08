@@ -187,10 +187,45 @@ struct ProjectionChecks {
         let sent = await transport.count("ask")
         try expect(sent == after && store.error != nil, "A waiting command crossed a store replacement")
     }
+    @MainActor static func cancellationAndReviewIsolation() async throws {
+        let transport = DraftTransport("original")
+        let store = ChatStore(stateDirectory: "/fixture", client: transport)
+        await store.refresh()
+        store.selectedId = 1
+        store.requestCancellation()
+        guard let original = store.cancellation else { throw CoreError("Missing confirmation") }
+        store.selectedId = 2
+        await store.confirmCancellation(original)
+        let switched = await transport.count("cancel")
+        try expect(switched == 0, "Stale confirmation cancelled a different chat")
+        store.selectedId = 1
+        store.reviewerSheet = true
+        store.reviewExcerpt = "ORIGINAL_EXCERPT"
+        store.reviewCriteria = "ORIGINAL_CRITERIA"
+        store.reviewerInstructions = "ORIGINAL_REVIEWER"
+        store.mainInstructions = "ORIGINAL_MAIN"
+        store.newProvider = "original-provider"
+        await transport.replaceStore("replacement")
+        await store.refresh()
+        try expect(store.cancellation == nil && !store.reviewerSheet && store.reviewExcerpt.isEmpty
+                   && store.reviewCriteria.isEmpty && store.reviewerInstructions.isEmpty
+                   && store.mainInstructions.isEmpty && store.newProvider == "scripted",
+                   "Workspace replacement retained prior confirmation, reviewer data or placement")
+        store.selectedId = 1
+        await store.confirmCancellation(original)
+        let stale = await transport.count("cancel")
+        try expect(stale == 0, "Stale confirmation cancelled work in the replacement store")
+        store.requestCancellation()
+        guard let current = store.cancellation else { throw CoreError("Missing current confirmation") }
+        await store.confirmCancellation(current)
+        let accepted = await transport.count("cancel")
+        try expect(accepted == 1, "Current confirmation failed to cancel the selected chat")
+    }
     @MainActor static func main() async throws {
         try reconnectAndFinal(); try invalidHistory(); try inertTextAndCancel(); try visibleAndBounded(); try draftsStayScoped()
         try await draftsStayScopedAcrossStores(); try await acknowledgementsPreserveEdits()
         try await pollBeforeAction()
+        try await cancellationAndReviewIsolation()
         try await remotePlacement()
         try await approvalBindsDisplayedRevision()
         try FilesystemChecks.run()

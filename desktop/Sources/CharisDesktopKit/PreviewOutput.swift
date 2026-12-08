@@ -43,17 +43,11 @@ package struct PreviewOutput {
             throw CoreError("Choose an output folder where other accounts cannot replace your files.")
         }
         let scratch = ".charis-preview-\(UUID().uuidString)"
-        let fd = Darwin.open(parent.appendingPathComponent(scratch, isDirectory: false).path,
-                             O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        // Use the same checked folder for creation, cleanup and publication.
+        // Reopening its pathname after a rename could strand a temporary file.
+        let fd = Darwin.openat(directory, scratch, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
         guard fd >= 0 else { throw CoreError("Cannot create a private preview file.") }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-
-        // Pin cleanup and publication to the opened folder, even if an ancestor is renamed.
-        var opened = stat(), named = stat()
-        guard fstat(fd, &opened) == 0, fstatat(directory, scratch, &named, AT_SYMLINK_NOFOLLOW) == 0,
-              opened.st_dev == named.st_dev, opened.st_ino == named.st_ino else {
-            throw CoreError("The preview output folder changed during creation.")
-        }
         var staged = true
         defer { if staged { unlinkat(directory, scratch, 0) } }
         let checked = try metadata(fd)

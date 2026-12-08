@@ -3,6 +3,12 @@ import Foundation
 
 @MainActor
 public final class ChatStore: ObservableObject {
+    package struct Cancellation: Identifiable {
+        package let id = UUID()
+        let store: String
+        let task: Int64
+    }
+    @Published package var cancellation: Cancellation?
     @Published public var chats: [ChatSummary] = []
     @Published public var providers: [ProviderInfo] = []
     @Published public private(set) var fixtures: [DemoFixture] = []
@@ -82,10 +88,17 @@ public final class ChatStore: ObservableObject {
         set { drafts[selectedId ?? 0] = newValue }
     }
     public func newChat() { selectedId = nil; error = nil }
+    private func clearWorkspaceControls() {
+        cancellation = nil
+        reviewerSheet = false; reviewContextExpanded = false
+        reviewExcerpt = ""; reviewCriteria = ""; mainInstructions = ""; reviewerInstructions = ""
+        reviewerProvider = "scripted-b"; newProvider = "scripted"
+        error = nil
+    }
     public func reconnect(client replacement: (any CoreTransport)? = nil) {
         guard !busy else { return }
         generation += 1
-        reviewerSheet = false; reviewExcerpt = ""; reviewCriteria = ""; mainInstructions = ""; reviewerInstructions = ""
+        clearWorkspaceControls()
         client = replacement ?? CoreClient(stateDirectory: stateDirectory)
         if let storeId { savedDrafts[storeId] = drafts }
         drafts = [:]
@@ -111,7 +124,7 @@ public final class ChatStore: ObservableObject {
                 if let storeId {
                     savedDrafts[storeId] = drafts
                     ledgers = [:]; details = [:]; selectedId = nil; drafts = [:]; fixtures = []
-                    providers = []; chats = []; reviewerSheet = false; connected = false
+                    providers = []; chats = []; clearWorkspaceControls(); connected = false
                 }
                 if let restored = savedDrafts.removeValue(forKey: identity) { drafts = restored }
             }
@@ -248,6 +261,14 @@ public final class ChatStore: ObservableObject {
             if chat.canResume { args["new_turn"] = .bool(chat.exhausted) }
             _ = try await submit(chat.canResume ? "resume" : "run", args)
         }
+    }
+    package func requestCancellation() {
+        guard connected, !busy, let storeId, let selectedId else { return }
+        cancellation = Cancellation(store: storeId, task: selectedId)
+    }
+    package func confirmCancellation(_ shown: Cancellation) async {
+        guard storeId == shown.store, selectedId == shown.task else { return }
+        await cancel()
     }
     public func cancel() async {
         guard let id = selectedId else { return }
