@@ -26,9 +26,21 @@ MODEL = "mistral-nemo:contained-cpu"
 WEIGHTS = "b559938ab7a0392fc9ea9675b82280f2a15669ec3e0e0fc491c9cb0a7681cf94"
 PREFIX = "windows-contained:"
 ENV = ("APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP", "USERPROFILE")
-# Mirror the engine's PF_AVX2_INSTRUCTIONS_AVAILABLE check. Only the chosen
-# backend is staged, so a disagreement cannot silently load another variant.
-AVX2 = os.name == "nt" and bool(ctypes.WinDLL("kernel32").IsProcessorFeaturePresent(40))
+PF_AVX2_INSTRUCTIONS_AVAILABLE = 40
+
+
+def _has_avx2():
+    if os.name != "nt":
+        return False
+    present = ctypes.WinDLL("kernel32").IsProcessorFeaturePresent
+    present.argtypes = [W.DWORD]
+    present.restype = W.BOOL
+    return bool(present(PF_AVX2_INSTRUCTIONS_AVAILABLE))
+
+
+# Mirror the engine's check. Only the chosen backend is staged, so a
+# disagreement cannot silently load another variant.
+AVX2 = _has_avx2()
 CPU_BACKEND = "ggml-cpu-haswell.dll" if AVX2 else "ggml-cpu-x64.dll"
 LIBRARIES = ("libomp.dll", "ggml-base.dll", "ggml.dll", CPU_BACKEND, "llama.dll")
 RUNTIME_FILES = ("worker.exe", "engine.exe", *LIBRARIES, "model.gguf", "policy")

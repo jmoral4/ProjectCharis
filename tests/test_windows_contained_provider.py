@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock, Mock, call, patch
 from charis import windows_contained as cpu
 from charis.provider import ProviderError, OutputLimitExceeded
 from charis.relay import Relay
-from charis.wire import ProtocolError
+from charis.relay_protocol import message
+from charis.wire import ProtocolError, decode, encode, frame
 
 RID = "a" * 32
 PIN = "b" * 64
@@ -25,6 +26,21 @@ PAYLOAD = {"v": 1, "request_id": RID, "objective": "synthetic-test-marker",
 
 
 class PipeTests(unittest.TestCase):
+    def test_feature_query_uses_win32_bool_and_dword(self):
+        with patch.object(cpu, "os", name="os") as platform, \
+                patch.object(cpu.ctypes, "WinDLL", create=True) as dll:
+            platform.name = "posix"
+            self.assertFalse(cpu._has_avx2())
+            dll.assert_not_called()
+            platform.name = "nt"
+            present = dll.return_value.IsProcessorFeaturePresent
+            for result in (0, 1, 0x100):
+                present.return_value = result
+                self.assertEqual(cpu._has_avx2(), bool(result))
+                present.assert_called_with(40)
+                self.assertEqual(present.argtypes, [cpu.W.DWORD])
+                self.assertIs(present.restype, cpu.W.BOOL)
+
     def test_one_cpu_backend_is_pinned_and_no_other_plugin_is_staged(self):
         build = Path("build")
         files = cpu.source_files(build, Path("weights"))
@@ -291,41 +307,61 @@ sys.stdout.buffer.write(bytes([172]))
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
     async def test_managed_handshake_rejects_drift_before_ack_or_inference(self):
-        relay = object.__new__(Relay)
-        relay.config = {"model": cpu.MODEL}
-        relay.db = sqlite3.connect(":memory:")
-        self.addCleanup(relay.db.close)
-        relay.db.execute("CREATE TABLE attempts(id TEXT, state TEXT)")
-        relay.inventory = lambda: (True, 8192)
-        prepare = dict(kind="prepare", v=5, request_id=RID, model=cpu.MODEL,
-                       role="answer", runtime=PIN)
+        prepare = message("prepare", request_id=RID, model=cpu.MODEL, role="answer", runtime=PIN)
         for change in (None, {"role": "reviewer"}, {"runtime": "c" * 64},
-                       {"model": "other"}, {"request_id": "d" * 32},
+                       {"model": "other"}, {"request_id": "d" * 32}, {"payload": "{"},
+                       {"payload": json.dumps(dict(PAYLOAD, request_id="e" * 32))},
                        {"payload": json.dumps(dict(PAYLOAD, work={"role": "reviewer"}))}, {}):
             with self.subTest(change=change):
-                relay.cancel = threading.Event()
+                relay = object.__new__(Relay)
+                relay.config = {"device": RID, "model": cpu.MODEL}
+                relay.tls = Mock()
+                relay.cancel = relay.request_id = None
+                relay.db = sqlite3.connect(":memory:")
+                self.addCleanup(relay.db.close)
+                relay.db.execute("CREATE TABLE attempts(id TEXT PRIMARY KEY, state TEXT)")
                 relay.adapter = Mock(spec=cpu.Contained)
+                relay.adapter.inventory.return_value = (True, 8192)
+                relay.adapter.runtime_digest.return_value = PIN
                 if change is None:
                     relay.adapter.verify_binding.side_effect = ProviderError("drift")
                 relay.adapter.complete_bound.return_value = b"{}"
+                reader = asyncio.StreamReader()
+                writer = Mock(drain=AsyncMock(), wait_closed=AsyncMock())
                 sent = []
-                async def send(frame, **kwargs):
-                    sent.append(frame["kind"])
-                    if frame["kind"] == "bound":
-                        self.assertEqual(frame, dict(prepare, kind="bound"))
-                        relay.delivery.set_result({**prepare, "kind": "bound_dispatch",
-                            "payload": json.dumps(PAYLOAD), "timeout": 10, **change})
-                relay.send = send
-                await relay.execute(prepare)
+                def feed(value):
+                    reader.feed_data(frame(encode(value, 4096)))
+                def write(data):
+                    value = decode(data[4:])
+                    if value["kind"] in ("hello", "managed_inventory", "ping"):
+                        return
+                    sent.append(value["kind"])
+                    if value["kind"] == "bound":
+                        self.assertEqual(value, dict(prepare, kind="bound"))
+                        feed({**prepare, "kind": "bound_dispatch", "payload": json.dumps(PAYLOAD),
+                              "timeout": 10, **change})
+                    elif value["kind"] in ("result", "error"):
+                        reader.feed_eof()
+                writer.write.side_effect = write
+                feed(message("welcome", device=RID))
+                feed(prepare)
+                with patch("charis.relay.connect", new=AsyncMock(return_value=(reader, writer))), \
+                        self.assertRaises(ProtocolError if change else asyncio.IncompleteReadError):
+                    await asyncio.wait_for(relay.session(), 3)
+                writer.close.assert_called_once()
+                writer.wait_closed.assert_awaited_once()
+                self.assertEqual(relay.db.execute("SELECT * FROM attempts").fetchall(),
+                                 [(RID, "finished_or_uncertain")])
                 relay.adapter.verify_binding.assert_called_once()
                 relay.adapter.complete.assert_not_called()
                 self.assertIsNone(relay.delivery)
+                self.assertIsNone(relay.request_id)
                 if change == {}:
                     self.assertEqual(sent, ["bound", "ack", "result"])
                     relay.adapter.complete_bound.assert_called_once()
                     self.assertEqual(relay.adapter.complete_bound.call_args.kwargs["expected"], PIN)
                 else:
-                    self.assertEqual(sent, ["error"] if change is None else ["bound", "error"])
+                    self.assertEqual(sent, ["error"] if change is None else ["bound"])
                     relay.adapter.complete_bound.assert_not_called()
 
     async def test_ready_is_independent_of_loaded(self):

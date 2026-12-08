@@ -207,6 +207,30 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(StoreError):
                 validate_command(dict(v=2, command="pin_runtime", args={**self.pin, **bad}))
 
+    async def test_changed_bound_dispatch_closes_tls_without_ack_or_inference(self):
+        from charis.wire import ProtocolError
+        task, rid, item = await self.start()
+        peer = self.service.mesh.peers[self.device]
+        send = peer.send
+
+        async def substitute(value, **options):
+            if value["kind"] == "bound_dispatch":
+                value = dict(value, runtime="b" * 64)
+            await send(value, **options)
+
+        peer.send = substitute
+        with patch.object(self.relay, "send", wraps=self.relay.send) as outgoing:
+            self.grants.approve(rid, item["scope"])
+            await test_mesh.until(lambda: self.tasks[0].done() and rid not in self.service.jobs)
+            self.assertIsInstance(self.tasks[0].exception(), ProtocolError)
+            self.assertEqual([c.args[0]["kind"] for c in outgoing.call_args_list
+                              if c.args[0].get("request_id") == rid], ["bound"])
+        self.assertNotIn(self.device, self.service.mesh.peers)
+        self.assertFalse(self.adapter.received)
+        self.assertEqual(self.service.core.status(task)["state"], "paused")
+        self.assertEqual(self.relay.db.execute("SELECT state FROM attempts WHERE id=?", (rid,)).fetchone()[0],
+                         "finished_or_uncertain")
+
     async def test_disconnect_while_waiting_for_material_does_not_cancel_relay(self):
         task, rid, item = await self.start()
         peer = self.service.mesh.peers[self.device]

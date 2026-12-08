@@ -194,15 +194,12 @@ class Relay:
                 await asyncio.wait_for(asyncio.shield(worker), 45)
                 if cancel.is_set():
                     raise ProviderError("Cancelled")
-                self.delivery = loop.create_future()
+                delivery = loop.create_future()
+                self.delivery = (value, delivery)
                 await self.send(dict(value, kind="bound"), cancel=cancel)
-                dispatch = await asyncio.wait_for(self.delivery, 10)
-                if dispatch is None:
-                    raise ProviderError("Core disconnected before delivery")
-                if (any(dispatch[k] != value[k] for k in ("request_id", "runtime", "role", "model"))
-                        or self.check_payload(dispatch) != value["role"]):
-                    raise ProtocolError("Managed attempt changed")
-                value = dispatch
+                value = await asyncio.wait_for(delivery, 10)
+                if value is None:
+                    return  # Session teardown. Finalize without writing to the closing peer.
             # HTTP requires a resident model. A managed CPU pairing opts into cold starts.
             ready, _ = await asyncio.to_thread(self.inventory)
             if cancel.is_set():
@@ -266,9 +263,15 @@ class Relay:
                 value = await read(reader)
                 if value["kind"] == "pong": continue
                 if value["kind"] == "bound_dispatch":
-                    if self.delivery is None or self.delivery.done():
+                    if self.delivery is None:
                         raise ProtocolError("No verified runtime reservation")
-                    self.delivery.set_result(value)
+                    # Validate peer input here, outside execute's provider error handler.
+                    expected, delivery = self.delivery
+                    if (delivery.done() or any(value[k] != expected[k]
+                                               for k in ("request_id", "runtime", "role", "model"))
+                            or self.check_payload(value) != expected["role"]):
+                        raise ProtocolError("Managed attempt changed")
+                    delivery.set_result(value)
                     continue
                 managed = isinstance(self.adapter, cpu.Contained)
                 if value["kind"] != ("prepare" if managed else "dispatch"):
@@ -296,10 +299,10 @@ class Relay:
         finally:
             if heartbeat:
                 heartbeat.cancel()
-            if self.delivery is not None and not self.delivery.done():
+            if self.delivery is not None and not self.delivery[1].done():
                 # A cancelled child task would propagate CancelledError
                 # through session() and stop the reconnect loop.
-                self.delivery.set_result(None)
+                self.delivery[1].set_result(None)
             if self.cancel:
                 self.cancel.set(); self.adapter.cancel(self.request_id)
             writer.close()
