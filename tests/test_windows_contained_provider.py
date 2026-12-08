@@ -34,6 +34,26 @@ class PipeTests(unittest.TestCase):
         self.assertIn(expected, cpu.POLICY["backend"])
         self.assertEqual(set(files) | {"policy"}, set(cpu.RUNTIME_FILES))
 
+    def test_direct_cancel_during_binding_is_attempt_scoped(self):
+        with patch.object(cpu.Contained, "metadata", return_value=()):
+            adapter = cpu.Contained(Path("fixture"), cpu.PREFIX + PIN)
+        cancel = threading.Event()
+
+        @contextmanager
+        def verifying(event):
+            adapter.cancel("b" * 32)
+            self.assertFalse(event.is_set())
+            adapter.cancel(RID)
+            self.assertTrue(event.is_set())
+            yield
+
+        with patch.object(cpu, "validate_endpoint"), patch.object(adapter, "verified", verifying), \
+                patch.object(cpu.subprocess, "Popen") as start:
+            with self.assertRaises(ProviderError):
+                adapter.verify_binding(PIN, cancel, request_id=RID)
+            self.assertIsNone(adapter.active)
+            start.assert_not_called()
+
     def test_prepare_and_launch_recheck_the_same_pin_and_environment(self):
         with patch.object(cpu.Contained, "metadata", return_value=()):
             adapter = cpu.Contained(Path("fixture"), cpu.PREFIX + PIN)
@@ -51,11 +71,11 @@ class PipeTests(unittest.TestCase):
                 patch.object(cpu, "collect", return_value=b"42"):
             for bad in (None, PIN.upper(), PIN[:-1], "0" * 64):
                 with self.assertRaises(ProviderError):
-                    adapter.verify_binding(bad, cancel)
+                    adapter.verify_binding(bad, cancel, request_id=RID)
                 with self.assertRaises(ProviderError):
                     launch(bad)
             verify.assert_not_called()
-            adapter.verify_binding(PIN, cancel)
+            adapter.verify_binding(PIN, cancel, request_id=RID)
             profile.assert_not_called()
             start.assert_not_called()
             with patch.object(adapter, "verified", side_effect=ProviderError("drift")):
@@ -68,7 +88,7 @@ class PipeTests(unittest.TestCase):
             self.assertIs(start.call_args.kwargs["env"], env)
             cancel.set()
             with self.assertRaises(ProviderError):
-                adapter.verify_binding(PIN, cancel)
+                adapter.verify_binding(PIN, cancel, request_id=RID)
             with self.assertRaises(ProviderError):
                 launch(PIN)
             start.assert_called_once()
@@ -252,7 +272,7 @@ sys.stdout.buffer.write(bytes([172]))
                 with cpu.managed(build, model, endpoint) as adapter:
                     self.assertTrue(adapter.inventory()[0])
                     pin = adapter.runtime_digest()
-                    adapter.verify_binding(pin, threading.Event())
+                    adapter.verify_binding(pin, threading.Event(), request_id=RID)
                     staged = adapter.runtime / "engine.exe"
                     # Even after restoring owner write access, the prepare-to-launch
                     # interval must not allow replacement or in-place writes.
@@ -269,7 +289,7 @@ sys.stdout.buffer.write(bytes([172]))
                     with patch.object(cpu, "environment", return_value=changed), \
                             patch.object(cpu.subprocess, "Popen") as start:
                         with self.assertRaises(ProviderError):
-                            adapter.verify_binding(pin, threading.Event())
+                            adapter.verify_binding(pin, threading.Event(), request_id=RID)
                         with self.assertRaises(ProviderError):
                             adapter.complete_bound(json.dumps(PAYLOAD).encode(), model=cpu.MODEL,
                                                    expected=pin, cancel=threading.Event(), on_chunk=None)
@@ -318,6 +338,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 relay.send = send
                 await relay.execute(prepare)
                 relay.adapter.verify_binding.assert_called_once()
+                self.assertEqual(relay.adapter.verify_binding.call_args.kwargs["request_id"], RID)
                 relay.adapter.complete.assert_not_called()
                 self.assertIsNone(relay.delivery)
                 if change == {}:

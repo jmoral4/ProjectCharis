@@ -190,7 +190,7 @@ class Relay:
             bound = value["kind"] == "prepare"
             if bound:
                 worker = asyncio.create_task(asyncio.to_thread(
-                    self.adapter.verify_binding, value["runtime"], cancel))
+                    self.adapter.verify_binding, value["runtime"], cancel, request_id=request_id))
                 await asyncio.wait_for(asyncio.shield(worker), 45)
                 if cancel.is_set():
                     raise ProviderError("Cancelled")

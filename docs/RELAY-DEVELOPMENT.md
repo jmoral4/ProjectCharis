@@ -287,8 +287,8 @@ Core or stop the inference engine. See the [local validation evidence](evidence/
 This is loopback validation on one Mac, not a Windows or multi-device pass.
 ## Cold-start readiness
 
-Protocol 4 retains the distinction introduced in protocol 3 between `ready`
-(able to accept a request) from `loaded` (weights currently resident). Existing
+Protocol 5 retains the distinction introduced in protocol 3 between `ready`
+(able to accept a request) and `loaded` (weights currently resident). Existing
 HTTP adapters report readiness only for an already loaded model. A managed
 per-request worker can report ready with loaded false. Neither field authorizes
 private material; neither do the advertised roles.
