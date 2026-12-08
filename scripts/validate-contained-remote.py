@@ -111,6 +111,9 @@ def exercise(state, device, model, report, *, fingerprint, runtime):
         require(admission["admission"] == "pending" and not command("show", task_id=queued)["requests"], "Busy provider charged or dispatched")
         start = time.monotonic()
         command("cancel", task_id=task)
+        cancelled = command("request_status", request_id=request)["request"]
+        require(cancelled["status"] == "invalidated" and cancelled["outcome"] == "cancelled",
+                "Missed active cancellation window")
         approve(queued)
         wait(lambda: finished(queued))
         require(command("status", task_id=task)["state"] == "cancelled", "Cancellation was not terminal")

@@ -182,9 +182,18 @@ async def smoke(root, store, vault, args):
             print("Cold-start answer, stream and one-use grant verified", flush=True)
             command_core("demo_ask", task_id=task, question_index=0)
             rid = await approve(task, "answer")
-            await until(lambda: command_core("request_status", request_id=rid)["request"]["stream_sequence"])
+            previous = mesh.peers[device]
+            def streaming():
+                row = command_core("request_status", request_id=rid)["request"]
+                require(row["status"] == "in_flight" and rid in service.jobs, "Missed cancellation window")
+                return row["stream_sequence"] > 0
+            await until(streaming)
             command_core("cancel", task_id=task)
-            await until(lambda: (inventory() or {}).get("ready") and rid not in service.jobs, 25)
+            row = command_core("request_status", request_id=rid)["request"]
+            require(row["status"] == "invalidated" and row["outcome"] == "cancelled",
+                    "Cancellation did not invalidate the active attempt")
+            await until(lambda: (inventory() or {}).get("ready") and rid not in service.jobs
+                        and device in mesh.peers and mesh.peers[device] is not previous, 25)
             require(command_core("status", task_id=task)["state"] == "cancelled", "Cancellation lost")
             print("In-flight cancellation and reconnect verified", flush=True)
             parent = command_core("new_demo", fixture_id="delegation")
