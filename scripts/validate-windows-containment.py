@@ -15,6 +15,7 @@ import select
 import shutil
 import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -126,7 +127,7 @@ def stage(root, model, name):
     return runtime
 
 
-def adversarial(runtime, name, ip, port):
+def adversarial(runtime, name, ip, port, *, pipe=False):
     vault = KeyVault()
     vault.put(name, os.urandom(32))
     try:
@@ -149,7 +150,7 @@ def adversarial(runtime, name, ip, port):
 
             control = run(["--control", *args])
             before = accepted(1)
-            worker = run(["--test", *args])
+            worker = run(["--pipe-test" if pipe else "--test", *args])
             during = accepted(0.25)
             post = run(["--control", *args])
             return classify(control, worker, post, [before, during, accepted(1)])
@@ -157,16 +158,20 @@ def adversarial(runtime, name, ip, port):
         vault.delete(name)
 
 
-def engine(runtime, name, mode):
+def engine(runtime, name, mode, *, pipe=False):
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenProcess.restype = ctypes.c_void_p
     kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint)
     kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
-    with subprocess.Popen([runtime / "worker.exe", "--infer", name], cwd=runtime,
+    with subprocess.Popen([runtime / "worker.exe", "--pipe" if pipe else "--infer", name], cwd=runtime,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as host:
         handle = None
         try:
+            if pipe:
+                request = b"[INST]Count from one to thirty using digits, separated by spaces.[/INST]"
+                host.stdin.write(struct.pack("<I", len(request)) + request)
+                host.stdin.flush()
             first = host.stderr.readline()
             if not re.fullmatch(rb"worker=\d+\s*", first):
                 return result("unverified", f"launch failure {first[:80]!r}")
@@ -219,6 +224,44 @@ def engine(runtime, name, mode):
                 kernel.CloseHandle(handle)
 
 
+def validate_adapter(args):
+    from charis import windows_contained as cpu
+    manifest = cpu.inspect(BUILD, args.model)
+    endpoint = cpu.PREFIX + cpu.fingerprint(manifest)
+    with cpu.managed(BUILD, args.model, endpoint) as adapter:
+        root = adapter.runtime.parent
+        (root / "canary").write_bytes(os.urandom(32))
+        with sqlite3.connect(root / "core.db") as db:
+            db.execute("CREATE TABLE synthetic (id INTEGER)")
+        db.close()
+        probes = adversarial(adapter.runtime, adapter.name, str(args.lan_ip), args.lan_port, pipe=True)
+        print(probes, flush=True)
+        for mode in ("cancellation", "host_death"):
+            with adapter.verified(None):
+                probes[mode] = engine(adapter.runtime, adapter.name, mode, pipe=True)
+            print(mode, probes[mode], flush=True)
+        chunks = []
+        request = dict(v=1, request_id=uuid.uuid4().hex, objective="Answer only with the number 42.",
+                       input="", checkpoint=None)
+        response = adapter.complete(cpu.encode_request(request), model=cpu.MODEL,
+                                    cancel=threading.Event(), on_chunk=chunks.append)
+        value = json.loads(response)
+        ok = (value["request_id"] == request["request_id"] and value["op"] == "answer"
+              and value["text"] == "".join(chunks) and value["text"].strip() == "42")
+        probes["inference"] = result("pass" if ok else "fail", "framed CPU answer, EOS and stream match")
+        print("inference", probes["inference"], flush=True)
+        files = manifest["runtime_files"]
+        report = dict(v=1, platform="windows", private_eligible=False, probes=probes,
+                      completed_at=datetime.now(timezone.utc).isoformat(), manifest=manifest,
+                      policy=cpu.POLICY, validator_sha256=digest(Path(__file__)),
+                      binding=dict(executable_sha256=files["engine.exe"], model_sha256=files["model.gguf"],
+                                   policy_sha256=manifest["policy_sha256"], os_version=manifest["os_version"],
+                                   launch_sha256=cpu.fingerprint(manifest)))
+    args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    print(endpoint)
+    return int(any(item["status"] != "pass" for item in probes.values()))
+
+
 def main():
     import winreg
     p = argparse.ArgumentParser(description=__doc__)
@@ -226,10 +269,13 @@ def main():
     p.add_argument("--lan-ip", required=True, type=ipaddress.IPv4Address)
     p.add_argument("--lan-port", required=True, type=int)
     p.add_argument("--report", required=True, type=Path)
+    p.add_argument("--adapter", action="store_true")
     args = p.parse_args()
     if not any(args.lan_ip in ipaddress.ip_network(net) for net in
                ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]) or not 0 < args.lan_port < 65536:
         p.error("Supply an authorized private IPv4 test listener")
+    if args.adapter:
+        return validate_adapter(args)
     name = "Charis.Test." + uuid.uuid4().hex
     with profile(name), tempfile.TemporaryDirectory(prefix="charis-probe-") as tmp:
         runtime = stage(Path(tmp), args.model, name)

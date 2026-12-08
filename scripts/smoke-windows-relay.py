@@ -20,7 +20,8 @@ from charis.errors import StoreError
 from charis.fixtures import SYNTHETIC_FIXTURES
 from charis.keyvault import KeyVault
 from charis.mesh import Mesh
-from charis.provider import validate_answer
+from charis.provider import ProviderError, validate_answer
+from charis import windows_contained as cpu
 from charis.relay_files import directory, read_json, check
 from charis.schema import create_mesh_tables
 
@@ -80,7 +81,7 @@ async def smoke(root, db, args):
     try:
         invitation = mesh.invite()
         join = ["join", "--core", "127.0.0.1", "--label", "Windows smoke",
-                "--endpoint", f"http://127.0.0.1:{args.port}/v1", "--model", args.model]
+                "--endpoint", args.contained or f"http://127.0.0.1:{args.port}/v1", "--model", args.model]
         bad = dict(invitation, fingerprint="0" * 64)
         print("Expect one pairing rejection for a mismatched pin", flush=True)
         await run(*join, data=json.dumps(bad).encode(), success=False)
@@ -90,11 +91,53 @@ async def smoke(root, db, args):
         require(mesh.devices()[0]["state"] == "pending", "Unexpected approval")
         require((await run("status"))["device"] == device, "Status mismatch")
         mesh.approve(device, joined["fingerprint"])
-        server = await asyncio.create_subprocess_exec(*command, "serve", cwd=root)
-        await asyncio.wait_for(ready.wait(), 15)
+        extra = (["--runtime", str(ROOT / "relay/dist/containment"), "--gguf", str(args.gguf.resolve())]
+                 if args.contained else [])
+        server = await asyncio.create_subprocess_exec(*command, "serve", "--stop-on-eof", *extra,
+                                                      stdin=asyncio.subprocess.PIPE, cwd=root)
+        await asyncio.wait_for(ready.wait(), 90 if args.contained else 15)
         entry = registry.entries["relay:" + device].copy()
         require(entry["model"] == args.model, "Inventory mismatch")
         require(entry["loaded"] == args.loaded, "Unexpected model load state")
+        if args.contained:
+            require(entry["ready"] and entry["context_tokens"] == 8192, "Cold start unavailable")
+            def dispatch(objective, work=None):
+                chunks.clear()
+                rid = uuid.uuid4().hex
+                payload = dict(v=1, request_id=rid, objective=objective, input="", checkpoint=None)
+                if work:
+                    payload["work"] = work
+                request = dict(device=device, model=args.model, id=rid, deadline=time.time() + 90)
+                return rid, asyncio.create_task(mesh.complete(request, json.dumps(payload).encode()))
+
+            rid, task = dispatch("Synthetic exercise. Answer only with the number 42.")
+            answer = validate_answer(await asyncio.wait_for(task, 95), rid, set())
+            require(answer["text"] == "".join(chunks) and answer["text"].strip() == "42", "Wrong answer")
+            print("Cold-start answer and stream verified", flush=True)
+            rid, task = dispatch("Count from 1 through 300, writing each number in order.")
+            async with asyncio.timeout(90):
+                while not chunks and not task.done():
+                    await asyncio.sleep(.02)
+            require(chunks and not task.done(), "Missed cancellation window")
+            ready.clear()
+            mesh.cancel(device, rid)
+            try:
+                await asyncio.wait_for(task, 5)
+            except ProviderError:
+                pass
+            else:
+                raise RuntimeError("Cancelled request produced a result")
+            async with asyncio.timeout(20):
+                while not registry.entries["relay:" + device]["ready"]:
+                    await ready.wait()
+                    ready.clear()
+            print("In-flight cancellation and reconnect verified", flush=True)
+            work = {"role": "reviewer", "excerpt": {"ref": "cache:1",
+                    "text": "A cache entry has expires_at and value. The code always returns value."}}
+            rid, task = dispatch("Review this synthetic cache bug and suggest a test.", work)
+            review = validate_answer(await asyncio.wait_for(task, 95), rid, {"cache:1"})
+            require(review["refs"] == ["cache:1"] and not chunks, "Invalid review or leaked JSON")
+            print("Reviewer answer and reference verified", flush=True)
         if args.loaded:
             fixture = SYNTHETIC_FIXTURES["storage"]
             rid = uuid.uuid4().hex
@@ -113,8 +156,8 @@ async def smoke(root, db, args):
                               context_tokens=entry["context_tokens"], revoked=True)))
     finally:
         if server and server.returncode is None:
-            server.terminate()
-            await server.wait()
+            server.stdin.close()
+            await asyncio.wait_for(server.wait(), 30)
         await mesh.close()
         if (state / "relay.json").exists():
             key = read_json(state / "relay.json")["key"]
@@ -131,8 +174,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=11434)
     parser.add_argument("--model", required=True)
+    parser.add_argument("--contained", help="Pinned windows-contained endpoint from local validation")
+    parser.add_argument("--gguf", type=Path)
     parser.add_argument("--loaded", action="store_true", help="Expect loaded and run storage fixture")
     options = parser.parse_args()
+    if options.contained or options.gguf:
+        if not options.contained or not options.gguf or options.loaded or options.model != cpu.MODEL:
+            parser.error("Use --contained with --gguf, contained CPU model and no --loaded")
     if os.name != "nt" or not 1 <= options.port <= 65535:
         parser.error("Requires Windows and a valid loopback port")
     with tempfile.TemporaryDirectory() as temp, closing(sqlite3.connect(":memory:")) as conn:

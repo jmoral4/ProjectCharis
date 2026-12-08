@@ -87,7 +87,8 @@ static int probe(wchar_t** a) {
            access_error(L"model.gguf", GENERIC_WRITE), credential,
            connect_error(L"127.0.0.1", a[3]), connect_error(a[4], a[5]),
            GetEnvironmentVariableW(L"CHARIS_TEST_SECRET", nullptr, 0) != 0,
-           leaked || GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_CHAR ||
+           leaked || (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_CHAR &&
+                      GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_PIPE) ||
            GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE ||
            GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_PIPE, child);
     return 0;
@@ -100,6 +101,16 @@ static DWORD WINAPI watch(void* job) {
     ReadFile(GetStdHandle(STD_INPUT_HANDLE), &command, 1, &count, nullptr);
     check(TerminateJobObject(job, 1223), "cancel");
     return 0;
+}
+
+static void read_exact(void* target, DWORD bytes) {
+    auto p = static_cast<char*>(target);
+    while (bytes) {
+        DWORD n = 0;
+        check(ReadFile(GetStdHandle(STD_INPUT_HANDLE), p, bytes, &n, nullptr) && n, "frame");
+        p += n;
+        bytes -= n;
+    }
 }
 
 int wmain(int argc, wchar_t** a) {
@@ -116,8 +127,10 @@ int wmain(int argc, wchar_t** a) {
         return 0;
     }
     bool control = !wcscmp(a[1], L"--control") && argc == 6;
-    bool testing = control || (!wcscmp(a[1], L"--test") && argc == 6);
-    if (!testing && (argc != 3 || wcscmp(a[1], L"--infer"))) return 2;
+    bool pipeTest = !wcscmp(a[1], L"--pipe-test") && argc == 6;
+    bool piping = pipeTest || (!wcscmp(a[1], L"--pipe") && argc == 3);
+    bool testing = control || pipeTest || (!wcscmp(a[1], L"--test") && argc == 6);
+    if (!testing && !piping && (argc != 3 || wcscmp(a[1], L"--infer"))) return 2;
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     check(job != nullptr, "job");
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -130,6 +143,21 @@ int wmain(int argc, wchar_t** a) {
     HANDLE handles[] = {CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                    &sa, OPEN_EXISTING, 0, nullptr),
                         GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)};
+    if (piping) {
+        CloseHandle(handles[0]);
+        DWORD size = 0;
+        if (!testing) read_exact(&size, sizeof(size));
+        if (size > 65536 || (!testing && !size)) return 2;
+        std::vector<BYTE> frame(sizeof(size) + size);
+        memcpy(frame.data(), &size, sizeof(size));
+        read_exact(frame.data() + sizeof(size), size);
+        HANDLE sink;
+        check(CreatePipe(&handles[0], &sink, nullptr, 65540), "pipe");
+        DWORD written;
+        check(WriteFile(sink, frame.data(), static_cast<DWORD>(frame.size()), &written, nullptr)
+              && written == frame.size(), "forward");
+        CloseHandle(sink);
+    }
     for (auto h : handles) check(SetHandleInformation(h, HANDLE_FLAG_INHERIT,
                                                       HANDLE_FLAG_INHERIT), "inherit");
     STARTUPINFOEXW si{};
@@ -154,6 +182,7 @@ int wmain(int argc, wchar_t** a) {
                        L"--no-warmup --simple-io -m model.gguf -ngl 0 -t 4 -c 512 -n 64 "
                        L"--temp 0 -p \"[INST]Count from one to thirty using digits, "
                        L"separated by spaces.[/INST]\"";
+    if (piping) cmd = L"engine.exe";
     if (testing) {
         WSADATA data{};
         check(WSAStartup(MAKEWORD(2,2), &data) == 0, "WSAStartup");
@@ -182,7 +211,7 @@ int wmain(int argc, wchar_t** a) {
     }
     PROCESS_INFORMATION pi{};
     wchar_t path[MAX_PATH];
-    DWORD length = GetFullPathNameW(testing ? L"worker.exe" : L"llama-completion.exe",
+    DWORD length = GetFullPathNameW(testing ? L"worker.exe" : piping ? L"engine.exe" : L"llama-completion.exe",
                                     MAX_PATH, path, nullptr);
     check(length && length < MAX_PATH, "path");
     check(CreateProcessW(path,
