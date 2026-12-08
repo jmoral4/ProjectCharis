@@ -30,9 +30,9 @@ class Disclosures:
     def check(self, peer, request, role):
         device = request["device"]
         pin = self.pins.get((device, role))
-        if (not pin or time.monotonic() >= pin[2] or request["model"] != MODEL
+        if (not pin or request["model"] != MODEL
                 or self.mesh.allowed(device)["fingerprint"] != pin[0]
-                or peer.runtime != pin[1]):
+                or peer.runtime != pin[1] or time.monotonic() >= pin[2]):
             raise StoreError("Missing, expired or changed synthetic runtime pin")
         return pin
 
@@ -47,14 +47,13 @@ class Disclosures:
         return item, event
 
     def preview(self, request_id):
-        pending = self.pending.get(request_id)
-        if pending:
-            item, event = pending
-            return dict(item, state="approved" if event.is_set() else "pending")
         row = self.db.execute("SELECT * FROM disclosures WHERE request_id=?", (request_id,)).fetchone()
-        if not row:
+        if row:
+            return dict(row)
+        pending = self.pending.get(request_id)
+        if not pending:
             raise StoreError("No managed disclosure for that attempt")
-        return dict(row)
+        return dict(pending[0], state="pending")
 
     def approve(self, request_id, scope):
         item, event = self.pending.get(request_id, (None, None))
@@ -89,6 +88,8 @@ class Disclosures:
                                   request_id=request["id"])
 
     def finish(self, request_id):
-        if self.pending.pop(request_id, None):
+        pending = self.pending.pop(request_id, None)
+        if pending and pending[1].is_set() and self.db.execute(
+                "SELECT 1 FROM disclosures WHERE request_id=? AND state='approved'", (request_id,)).fetchone():
             self.db.execute("UPDATE disclosures SET state='invalidated' WHERE request_id=? AND state='approved'",
                             (request_id,))

@@ -174,3 +174,50 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
                 validate(message("prepare", request_id="a"*32, model=cpu.MODEL, **bad))
             with self.assertRaises(StoreError):
                 validate_command(dict(v=2, command="pin_runtime", args={**self.pin, **bad}))
+
+    async def test_missing_or_wrong_pin_preserves_peer_and_budget(self):
+        task = self.dispatch("new_demo", {"fixture_id": "containment"})
+        self.dispatch("configure", dict(task_id=task, **self.placement))
+        peer = self.service.mesh.peers[self.device]
+        for pin in (None, dict(self.pin, role="reviewer"), dict(self.pin, runtime="b"*64)):
+            if pin:
+                self.dispatch("pin_runtime", pin)
+            with self.assertRaisesRegex(StoreError, "runtime pin"):
+                self.dispatch("run", {"task_id": task})
+            self.assertFalse(self.service.core.show(task)["requests"])
+            self.assertIs(peer, self.service.mesh.peers[self.device])
+            self.assertFalse(self.frames)
+
+    async def test_pin_expires_at_commit_after_consumption(self):
+        task, rid, item = await self.start()
+        original = self.grants.consume
+
+        def expire(*args):
+            original(*args)
+            self.grants.pins[self.device, "answer"] = (item["fingerprint"], DIGEST, 0)
+            self.assertEqual(self.grants.preview(rid)["state"], "consumed")
+        self.enterContext(patch.object(self.grants, "consume", expire))
+        self.grants.approve(rid, item["scope"])
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertEqual(self.grants.preview(rid)["state"], "consumed")
+        self.assertFalse(self.frames)
+
+    async def test_storage_failure_cannot_strand_reservation(self):
+        import sqlite3
+        task, rid, item = await self.start()
+        peer = self.service.mesh.peers[self.device]
+        self.adapter.reject = True
+        self.grants.approve(rid, item["scope"])
+
+        def deny(action, table, *args):
+            if action == sqlite3.SQLITE_UPDATE and table == "disclosures":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        self.service.core.db.set_authorizer(deny)
+        try:
+            await test_mesh.until(lambda: rid not in self.service.jobs)
+        finally:
+            self.service.core.db.set_authorizer(None)
+        self.assertTrue(self.service.failed)
+        self.assertIsNone(peer.pending)
+        self.assertFalse(self.frames)

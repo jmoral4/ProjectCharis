@@ -10,7 +10,8 @@ import time
 import uuid
 from .certificates import context, fingerprint, issue
 from .errors import StoreError
-from .disclosure import Disclosures, MODEL
+from .disclosure import Disclosures
+from .windows_contained import MODEL
 from .keyvault import KeyVault
 from .provider import ProviderError, OutputLimitExceeded
 from .relay_files import read_json
@@ -351,24 +352,31 @@ class Mesh:
             current()
             if managed:
                 self.disclosures.consume(peer, request, role, payload)
+                # Committing the one-use grant can block on storage. Never
+                # restore a spent grant if its lifetime ended during commit.
+                current()
+                self.disclosures.check(peer, request, role)
             peer.sent = True
 
         peer.pending, peer.acked = request["id"], False
         peer.allow_chunks = role == "answer"
+        started = False
         future = peer.future = asyncio.get_running_loop().create_future()
         try:
             current()
             fields = dict(request_id=request["id"], model=request["model"])
             if managed:
-                item, peer.wake = self.disclosures.begin(peer, request, role, payload)
+                _, peer.wake = self.disclosures.begin(peer, request, role, payload)
                 await peer.wake.wait()
                 current()
                 fields.update(role=role, runtime=runtime)
                 peer.wake = asyncio.Event()
                 def preparing():
+                    nonlocal started
                     current()
                     self.disclosures.check(peer, request, role)
                     peer.expected = message("bound", **fields)
+                    started = True
                 await peer.send(message("prepare", **fields), guard=preparing)
                 await peer.wake.wait()
                 if peer.expected is not None:
@@ -378,16 +386,18 @@ class Mesh:
                 guard=authorize)
             return await future
         finally:
-            self.disclosures.finish(request["id"])
             peer.expected = peer.wake = None
+            started = started or peer.sent
             peer.sent = False
             # Close on cancellation/timeout. Reconnect cannot resurrect this attempt.
             if not future.done() or future.cancelled():
                 future.cancel()
-                peer.writer.transport.abort()
+                if started:
+                    peer.writer.transport.abort()
             else:
                 future.exception()  # A disconnect can fail the future while dispatch is still draining.
             peer.pending, peer.future, peer.allow_chunks = None, None, False
+            self.disclosures.finish(request["id"])
 
     def cancel(self, device, request_id):
         peer = self.peers.get(device)

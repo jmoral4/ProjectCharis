@@ -108,8 +108,11 @@ async def read(reader, timeout=STALE_SECONDS, *, limit=MAX_FRAME):
     return await asyncio.wait_for(receive(), timeout)
 
 
-async def send(writer, value):
-    writer.write(frame(encode(validate(value), MAX_FRAME)))
+async def send(writer, value, *, guard=None):
+    data = frame(encode(validate(value), MAX_FRAME))
+    if guard is not None:
+        guard()
+    writer.write(data)
     await asyncio.wait_for(writer.drain(), 3)
 
 
@@ -123,6 +126,4 @@ class Sender:
         async with self.lock:
             if cancel is not None and cancel.is_set():
                 raise ProtocolError("Relay attempt is no longer active")
-            if guard is not None:
-                guard()  # No suspension between authorization and writer.write.
-            await send(self.writer, value)
+            await send(self.writer, value, guard=guard)

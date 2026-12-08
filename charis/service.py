@@ -18,6 +18,7 @@ from .provider import SCRIPT_SCENARIOS, CapabilityUnavailable, InvalidReply, Out
 from .providers import PlacementUnavailable, ProviderRegistry, SYNTHETIC_FIXTURES, UnsupportedRole
 from .store import Store, StoreError, validate_objective
 from .mesh import Mesh
+from .windows_contained import MODEL as MANAGED_MODEL
 
 
 MAX_CLIENTS = 64
@@ -148,8 +149,14 @@ class CoreService:
         if role is None:
             role = ("reviewer" if chat["task"]["parent_task_id"] is not None
                     else "main" if chat["review"]["settings"] is not None else "answer")
-        return self.registry.resolve(placement["provider"], placement["model"], placement["device"],
-                                     chat["session"]["mode"], role=role, require_ready=require_ready)
+        entry = self.registry.resolve(placement["provider"], placement["model"], placement["device"],
+                                      chat["session"]["mode"], role=role, require_ready=require_ready)
+        if require_ready and placement["provider"].startswith("relay:") and placement["model"] == MANAGED_MODEL:
+            peer = self.mesh.peers.get(placement["device"])
+            if peer is None:
+                raise PlacementUnavailable("Managed Relay disconnected")
+            self.mesh.disclosures.check(peer, placement, role)
+        return entry
 
     def dispatch(self, command, args):
         if self.failed:
@@ -383,6 +390,8 @@ class CoreService:
             except CapabilityUnavailable:
                 self.registry.entries[request["provider"]].update(streaming=False, ready=False, reason="streaming_unsupported")
                 self.core.fail_request(request_id, "streaming_unavailable", "failed")
+            except sqlite3.Error:
+                raise  # Shared storage integrity is uncertain. Stop and recover.
             except Exception:
                 self.core.fail_request(request_id, "provider_failed", "failed")
             else:
