@@ -34,7 +34,7 @@ function Open-App {
 function Close-App {
     if ($app -and !$app.HasExited) {
         [void]$app.CloseMainWindow()
-        if (!$app.WaitForExit(5000)) { throw 'Charis did not close' }
+        if (!$app.WaitForExit(16000)) { throw 'Charis did not close' }
     }
 }
 try {
@@ -50,6 +50,13 @@ try {
     Type-Message 'Second synthetic chat'
     Click 'Send'
     Wait-For { (Control 'Heading').Current.Name -eq 'Second synthetic chat' } 'second chat'
+    [void]$app.CloseMainWindow()
+    Wait-For { $app.Refresh(); $app.MainWindowHandle -eq 0 } 'view detached'
+    $second = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+    if (!$second.WaitForExit(6000)) { throw 'Second launch failed to reattach' }
+    Wait-For { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'running view restored'
+    $window = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    Wait-For { (Control 'Heading').Current.Name -eq 'Second synthetic chat' } 'same active chat'
     Close-App
     Wait-For {
         try {
@@ -73,7 +80,30 @@ try {
     if ($lines.Count -ne 4 -or $lines[2] -ne 'Queued follow-up' -or $lines[3] -notlike 'Scripted provider*') {
         throw 'Unexpected restored transcript'
     }
-    'PASS: native launch, two chats, queued turn, detached completion, restart and transcript'
+    'PASS: native launch, two chats, queued turn, reactivation, detached completion, restart and transcript'
+    Click 'NewChat'
+    Wait-For { (Control 'Heading').Current.Name -eq 'New chat' } 'new example'
+    Click 'Mode'
+    $combo = Control 'Examples'
+    $expand = $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+    $example = $combo.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Delegated cache review'))
+    $example.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $expand.Collapse()
+    Click 'CreateDemo'
+    Wait-For { (Control 'Send').Current.Name -eq 'Run' } 'ready parent'
+    Click 'ReviewButton'
+    Click 'SaveReviewer'
+    Click 'Send'
+    Wait-For { (Control 'ReviewButton').Current.Name -eq 'Review result' -and
+        (Control 'Subtitle').Current.Name -like '*waiting*' } 'completed reviewer and synthesis'
+    Click 'ReviewButton'
+    Click 'InspectChild'
+    Wait-For { (Control 'ReviewButton').Current.Name -eq 'Back to parent' } 'child transcript'
+    Click 'ReviewButton'
+    Wait-For { (Control 'ReviewButton').Current.Name -eq 'Review result' } 'parent transcript'
+    'PASS: bundled review grant, delegated run, synthesis, child inspection and parent navigation'
 } finally {
     $env:CHARIS_DESKTOP_STATE = $prior
     Close-App

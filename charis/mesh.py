@@ -57,15 +57,18 @@ class Mesh:
             ssl_handshake_timeout=3, ssl_shutdown_timeout=1, limit=MAX_FRAME + 4, backlog=32)
 
     async def close(self):
-        if self.server:
-            self.server.close(); await self.server.wait_closed()
-            self.server = None
+        # Some asyncio versions wait for accepted clients in wait_closed().
+        server, self.server = self.server, None
+        if server:
+            server.close()
         for peer in list(self.peers.values()):
             peer.writer.transport.abort()
         tasks = list(self.clients)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if server:
+            await server.wait_closed()
 
     def devices(self):
         rows = [dict(row) for row in self.db.execute("SELECT id,label,fingerprint,state,created_at,last_seen,model,inventory_revision FROM devices ORDER BY created_at")]
