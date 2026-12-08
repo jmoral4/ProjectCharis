@@ -59,3 +59,50 @@ The test uses a fixed synthetic objective, simulates the Mac release check
 in the in-process Windows Core and exercises the real packaged Relay.
 It does not test the Mac owner socket or establish a production release.
 See the [Core policy and review procedure](PRIVATE-RELAY-RELEASE.md).
+
+## Supplemental observation plan
+
+SEC-002, SEC-003, SEC-006 and RES-003. Observe the unchanged packaged
+adapter's own worker and child using read-only process and token handles.
+Reject ambiguous ancestry, unexpected images, wrong token, missing controls,
+timeouts, retained profiles and repeated identities. Use two synthetic
+markers, cap the observation interval and process/module counts, cancel
+on failure, and publish only digests, counts and outcomes. Test substitutions
+and residue. A snapshot cannot prove absence of transient loads, all data
+remnants or forbidden accesses. Keep this separate from release authority.
+
+## Results on 8 December 2026
+
+On `8c3c624`, the Windows loopback canary and a separate Mac owner socket
+to Windows LAN canary exercised the regular answer flow using disposable
+test-only release records. The LAN run rejected synthetic approval and
+replay, returned the bundled marker 42, consumed one grant and withdrew
+trust. The Mac revoked the device, checked store integrity and removed its
+state. The Windows journal had one terminal entry, which alone cannot
+confirm delivery. Windows stopped the Relay, disconnected, checked the
+credential was unavailable and removed the temporary pairing and key.
+
+On `211dcfa` (transport fixture correction only), full discovery ran 316
+tests on each host. Windows x64 MSVC with Git UCRT64 OpenSSL and Gitleaks
+passed 250 and skipped 66. Mac with native containment and Gitleaks passed
+291 and skipped 25. Earlier discovery hit a missing disclosure registry in
+a test-only Mesh and Windows certificate setup errors with Git usr OpenSSL.
+The corrected fixture also checks disconnect cleanup.
+
+Run the [observer](../scripts/observe-windows-runtime.py) on the qualified
+installation with a fresh report path.
+
+```powershell
+python scripts/observe-windows-runtime.py --model $gguf --report relay/dist/containment/observed.json
+```
+
+The [two snapshots](evidence/2026-12-08-containment/windows-observed.json)
+show the production engine and five staged DLLs, worker, job membership
+and a capability-free AppContainer token in each attempt. Other sampled
+images came from System32. The first sample also saw apphelp.dll.
+The two process pairs and profiles were distinct. Both pairs exited,
+both profile mappings and directories disappeared, and staging was removed.
+Answers matched 7319 followed by 42. This checks one visible residue channel.
+It does not show that no other data survived. Job membership does not
+identify the specific job or independently verify its limits. No real
+engine network, file, credential or child-creation denials were attempted.
