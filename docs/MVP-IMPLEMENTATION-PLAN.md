@@ -8,6 +8,14 @@ Build through **milestone 4** of the [product architecture](PROPOSAL-charis-prod
 
 The [project goals](../goals.md) and [architecture blueprint](../README.md) describe the longer-term assistant. The [security review](SECURITY-REVIEW-OpenClaw-Hermes.md) informs the regression tests below.
 
+**Distributed validation update — 8 December 2026:** The Windows RTX desktop now
+passes actual Mac-to-Windows pairing, concurrent inference, reviewer delegation,
+explicit synthesis recovery, skip and revocation. A Windows HTTP cancellation stall
+was fixed and retested (readiness recovery improved from about 95 to 5.05 seconds).
+See the [LAN evidence and remaining gates](WINDOWS-LAN-VALIDATION.md). The laptop,
+three-device release exercise and containment remain open. Older status entries
+below describe their original implementation dates.
+
 ## First change in milestone 1
 
 Build this from the repository root in a single reviewable change. All commands below are targets for the implementation. The starting repository contained design documents and contributor tooling.

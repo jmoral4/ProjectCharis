@@ -1,8 +1,11 @@
-# Deferred Windows RTX smoke and integration work
+# Windows RTX smoke and integration work
 
-**8 December 2026** — [Windows desktop evidence](WINDOWS-RELAY.md) covers a
-packaged Relay and a real GPU model against a local Mesh listener. Checkboxes
-remain open for full cross-machine acceptance. The laptop remains untested.
+**8 December 2026** — [Windows desktop setup](WINDOWS-RELAY.md) and the
+[actual Mac–Windows LAN report](WINDOWS-LAN-VALIDATION.md) now cover pairing,
+concurrent inference, reviewer completion/recovery, skip and revocation on the
+RTX desktop. The cancellation defect found during that run is fixed and retested.
+The aggregate checkboxes below remain open where laptop coverage or additional
+subchecks are missing; the desktop results are itemized in the report.
 
 Use only bundled synthetic conversations until destination-specific containment
 evidence and owner disclosure grants exist. Follow [Relay setup](RELAY-DEVELOPMENT.md).
@@ -14,9 +17,9 @@ from answer quality. Do not put invitations, keys or private material in evidenc
 | Windows build, architecture and account type | 26300 x64, account type pending | Pending |
 | GPU model, VRAM, driver and available headroom | RTX 4090, 24564 MiB, 621.14, 21751 MiB free after unload | Pending |
 | Python, SQLite, OpenSSL and Ollama versions | 3.12.11, 3.49.1, 3.5.9, 0.24.0 | Pending |
-| Relay artifact SHA-256 and source commit | [Archive hash](WINDOWS-RELAY.md), 0ba0238 | Pending |
-| Exact model, quantization, digest and context allocation | hermes3:8b Q4_0, [digest](WINDOWS-RELAY.md), 32768 | Pending |
-| Device ID/client fingerprint and pinned Core fingerprint | Pending | Pending |
+| Relay artifact SHA-256 and source commit | [Both archive hashes](WINDOWS-LAN-VALIDATION.md), 0ba0238 / cf8c140 | Pending |
+| Exact model, quantization, digest and context allocation | hermes3:8b Q4_0, [digest/context](WINDOWS-LAN-VALIDATION.md), 8192 for LAN run | Pending |
+| Device ID/client fingerprint and pinned Core fingerprint | [Retired test identity](evidence/2026-12-08-windows-lan/environment.json) | Pending |
 | Patch/update owner and update procedure | Pending | Pending |
 
 ## Per-host smoke tests
@@ -83,8 +86,8 @@ from answer quality. Do not put invitations, keys or private material in evidenc
 
 ## Milestone 4 reviewer delegation — added 8 December 2026
 
-Both Windows RTX hosts remain unavailable. None of the following items is closed
-by the real-model loopback run on the Mac. Use [reviewer setup](REVIEWER-DELEGATION.md)
+The RTX desktop has passed the [two-device LAN exercises](WINDOWS-LAN-VALIDATION.md).
+The laptop and full three-device scenario remain untested. Use [reviewer setup](REVIEWER-DELEGATION.md)
 and rebuild the standalone Relay for **protocol 2** before testing.
 
 - [ ] Pair/update both Windows Relays and verify older protocol-1 Relays fail closed.

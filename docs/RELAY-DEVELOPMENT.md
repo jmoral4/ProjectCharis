@@ -5,7 +5,9 @@ mutual TLS, loaded-model inventory and per-chat manual device placement. The loc
 transport tests and real-model loopback exercise are implemented. See the
 [Windows RTX desktop results and launcher](WINDOWS-RELAY.md). Remaining work is
 tracked in the [remote smoke/integration checklist](REMOTE-SMOKE-CHECKLIST.md).
-The milestone's actual remote-hardware acceptance gate remains open.
+The desktop also passed [actual Mac-to-Windows LAN validation](WINDOWS-LAN-VALIDATION.md),
+including a fix for delayed Windows HTTP cancellation. The laptop and complete
+remote-hardware acceptance gate remain open.
 
 ## Install and pair
 
