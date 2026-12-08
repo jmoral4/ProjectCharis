@@ -9,6 +9,7 @@ from .local_provider import LocalProvider
 from .provider import ScriptedProvider
 from .store import StoreError, _check_private
 from .fixtures import SYNTHETIC_FIXTURES
+from .containment import private_use_allowed, containment_status
 
 
 class ProviderRegistry:
@@ -77,6 +78,8 @@ class ProviderRegistry:
         result = []
         for key, entry in self.entries.items():
             row = dict(entry)
+            row["synthetic_only"] = not private_use_allowed(key)
+            row["containment"] = containment_status(key)
             if key == "local-openai" and time.monotonic() - self.last_inventory > 30:
                 row.update(ready=False, reason="inventory_stale")
             if (key.startswith("relay:") and row["reason"] in (None, "model_unavailable")
@@ -89,7 +92,7 @@ class ProviderRegistry:
         entry = next((row for row in self.inventory() if row["provider"] == provider), None)
         if entry is None or entry["model"] != model or device != entry["device"]:
             raise StoreError("Selected model or device is unavailable.")
-        if entry["synthetic_only"] and mode != "synthetic":
+        if not private_use_allowed(provider) and mode != "synthetic":
             raise StoreError("Model inference is restricted to bundled demo chats until containment is verified.")
         return entry
 

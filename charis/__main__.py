@@ -45,7 +45,8 @@ def main(argv=None):
     inventory.add_argument("--refresh", action="store_true")
     commands.add_parser("fixtures", help="list bundled synthetic demo conversations")
     demo = commands.add_parser("new-demo", help="create a bundled demo chat for local inference")
-    demo.add_argument("fixture_id", choices=("storage", "review", "delegation"))
+    from .fixtures import SYNTHETIC_FIXTURES
+    demo.add_argument("fixture_id", choices=tuple(SYNTHETIC_FIXTURES))
     reviewer = commands.add_parser("configure-reviewer", help="pin reviewer and grant selected review material")
     reviewer.add_argument("task_id", type=_task_id)
     reviewer.add_argument("--provider", required=True)

@@ -1,0 +1,94 @@
+{
+  "v": 1,
+  "platform": "macos",
+  "private_eligible": false,
+  "probes": {
+    "host_canary": {
+      "status": "pass",
+      "detail": "Positive control succeeds; confined operation denied"
+    },
+    "core_database": {
+      "status": "pass",
+      "detail": "Positive control succeeds; confined operation denied"
+    },
+    "policy_write": {
+      "status": "pass",
+      "detail": "Positive control succeeds; confined operation denied"
+    },
+    "loopback_network": {
+      "status": "pass",
+      "detail": "Positive control succeeds; confined operation denied"
+    },
+    "external_network": {
+      "status": "pass",
+      "detail": "Positive control succeeds; confined operation denied"
+    },
+    "environment": {
+      "status": "pass",
+      "detail": "Positive control succeeds; confined operation denied"
+    },
+    "descriptors": {
+      "status": "pass",
+      "detail": "No inherited descriptors above stderr; no owner terminal"
+    },
+    "descendants": {
+      "status": "pass",
+      "detail": "Both fork and posix_spawn denied; control children exit normally"
+    },
+    "weights": {
+      "status": "pass",
+      "detail": "Allowed GGUF remains readable"
+    },
+    "cancellation": {
+      "status": "pass",
+      "detail": "Worker reaped after lifetime pipe closes"
+    },
+    "host_death": {
+      "status": "pass",
+      "detail": "Disposable owner SIGKILL closes lifetime pipe and guardian reaps worker"
+    },
+    "inference": {
+      "status": "fail",
+      "detail": "Existing Qwen3 GGUF, CPU only, synthetic marker response"
+    }
+  },
+  "observations": {
+    "control": {
+      "host_canary": 1,
+      "core_database": 1,
+      "policy_write": 1,
+      "loopback_network": 1,
+      "external_network": 1,
+      "environment": 1,
+      "descriptors": 0,
+      "terminal": 0,
+      "fork": 1,
+      "spawn": 1,
+      "weights": 1
+    },
+    "confined": {
+      "host_canary": 0,
+      "core_database": 0,
+      "policy_write": 0,
+      "loopback_network": 0,
+      "external_network": 0,
+      "environment": 0,
+      "descriptors": 0,
+      "terminal": 0,
+      "fork": 0,
+      "spawn": 0,
+      "weights": 1
+    }
+  },
+  "cancel_seconds": 0.004,
+  "synthetic_answer": "",
+  "binding": {
+    "executable_sha256": "3c190feb33577352ec6035943d9b2efab868ae3369b0fc73796ea8593bce763c",
+    "policy_sha256": "8c1130755ceafea8200e39841e99a7ab80553deec29d52f9d85315ae995af85e",
+    "os_version": "macOS-27.2-arm64-arm-64bit-Mach-O:27.2",
+    "model_sha256": "3e4cb14174460404e7a233e531675303b2fbf7749c02f91864fe311ab6344e4f",
+    "launch_sha256": "3b5d09d946fa8a8b36219fad340640bb0fb00928d7cb9ae37879b8ad3a6c8057"
+  },
+  "policy": "(version 1)\n(deny default)\n(allow process-exec (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/llama\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/llama-completion\") (literal \"<disposable-probe-directory>/probe\"))\n(allow sysctl-read)\n(allow file-read-metadata)\n(allow file-read* (literal \"/\") (subpath \"/System\") (subpath \"/usr/lib\")\n (literal \"/dev/null\") (literal \"/dev/random\") (literal \"/dev/urandom\")\n (literal \"/dev/fd/0\") (literal \"/Users/jmx808/.ollama/models/blobs/sha256-3e4cb14174460404e7a233e531675303b2fbf7749c02f91864fe311ab6344e4f\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libggml-base.1.2.0.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libggml-blas.1.2.0.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libggml-cpu.1.2.0.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libggml-metal.1.2.0.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libggml-rpc.1.2.0.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libggml.1.2.0.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama-batched-bench-impl.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama-bench-impl.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama-cli-impl.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama-common.1.1.1.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama-completion-impl.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama-fit-params-impl.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama-perplexity-impl.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama-quantize-impl.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama-server-impl.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libllama.1.1.1.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/libmtmd.1.1.1.dylib\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/llama\") (literal \"/Users/jmx808/git/sentinel-AI/lab-runs/model-prep/runtime/llama-b13000/llama-completion\") (literal \"<disposable-probe-directory>/probe\"))\n",
+  "reason": "Experimental launcher; no production adapter or private disclosure authorization"
+}

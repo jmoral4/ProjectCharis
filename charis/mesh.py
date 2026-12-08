@@ -36,6 +36,7 @@ class Mesh:
         self.server = None
         self.clients = set()
         self.peers = {}
+        self.cancel_reconnect_until = {}
         self.signers = asyncio.Semaphore(2)
         for row in self.db.execute("SELECT * FROM devices WHERE model IS NOT NULL"):
             self.service.registry.entries["relay:" + row["id"]] = self.entry(row, None, None,
@@ -99,6 +100,7 @@ class Mesh:
         return {"device": device, "state": "approved"}
 
     def revoke(self, device):
+        self.cancel_reconnect_until.pop(device, None)
         with self.core.store._transaction():
             if self.db.execute("SELECT 1 FROM devices WHERE id=?", (device,)).fetchone() is None:
                 raise StoreError("Unknown device")
@@ -190,6 +192,7 @@ class Mesh:
                     peer.revision, peer.last_inventory = value["revision"], time.monotonic()
                     self.db.execute("UPDATE devices SET last_seen=?,model=?,inventory_revision=inventory_revision+1 WHERE id=?", (time.time(), value["model"], peer.device))
                     provider = "relay:" + peer.device
+                    self.cancel_reconnect_until.pop(peer.device, None)
                     self.service.registry.relay_seen[provider] = peer.last_inventory
                     self.service.registry.entries[provider] = self.entry({**dict(row), "model": value["model"]},
                         value["loaded"], value["context_tokens"], None if value["ready"] else "model_unavailable", value["ready"])
@@ -247,5 +250,22 @@ class Mesh:
         if peer and peer.pending == request_id:
             # Fail closed: closing this Relay connection cancels its one request;
             # other devices and the shared inference service stay running.
+            self.cancel_reconnect_until[device] = time.monotonic() + STALE_SECONDS
             self.disconnect(peer, "relay_cancelled")
             peer.writer.transport.abort()
+
+    def awaiting_cancel_cleanup(self, device):
+        """Hold only already-admitted, undispatched work during owned teardown.
+
+        A fresh inventory (even unavailable), revocation, or the bounded grace
+        ends the hold. Dispatched attempts are never replayed. A restart forgets
+        this grace and follows normal explicit queue-recovery rules.
+        """
+        until = self.cancel_reconnect_until.get(device)
+        if until is None:
+            return False
+        entry = self.service.registry.entries.get("relay:" + device, {})
+        if time.monotonic() >= until or entry.get("reason") != "relay_cancelled":
+            self.cancel_reconnect_until.pop(device, None)
+            return False
+        return True
