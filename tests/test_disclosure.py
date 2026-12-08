@@ -1,0 +1,176 @@
+"""Exercise the real owner handlers, SQLite, mutually authenticated Mesh and Relay."""
+import asyncio
+import json
+import threading
+import unittest
+from unittest.mock import patch
+
+from charis import windows_contained as cpu
+from charis.core import Core
+from charis.errors import StoreError
+from charis.provider import ProviderError
+from charis.relay import Relay
+from charis.relay_protocol import message, validate
+from charis.service import validate_command
+from tests import test_mesh
+
+DIGEST = "a" * 64
+
+
+class Adapter(cpu.Contained):
+    def __init__(self):
+        self.received = []
+        self.checked = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
+        self.reject = False
+
+    def inventory(self):
+        return True, 8192
+
+    def runtime_digest(self):
+        return DIGEST
+
+    def verify_binding(self, expected, cancel):
+        self.checked.set()
+        if not self.release.wait(3) or self.reject or expected != DIGEST:
+            raise ProviderError("Binding changed")
+
+    def complete_bound(self, payload, *, expected, **kwargs):
+        self.received.append((payload, expected))
+        request = json.loads(payload)
+        raw = b"42"
+        if "work" in request:
+            raw = json.dumps({"op": "answer", "text": "Missing expiry check",
+                              "refs": [request["work"]["excerpt"]["ref"]]}).encode()
+        return cpu.answer(request, raw)
+
+    def cancel(self, request_id):
+        self.release.set()
+
+
+class DisclosureTests(unittest.IsolatedAsyncioTestCase):
+    asyncTearDown = test_mesh.MeshTests.asyncTearDown
+    paired = test_mesh.MeshTests.paired
+
+    async def asyncSetUp(self):
+        await test_mesh.MeshTests.asyncSetUp(self)
+        path, response, _ = await self.paired()
+        self.device = response["device"]
+        self.pin = dict(device=self.device, fingerprint=response["fingerprint"], runtime=DIGEST, role="answer")
+        self.placement = dict(device=self.device, model=cpu.MODEL, provider="relay:" + self.device)
+        relay = self.relay = Relay(path, self.vault)
+        self.relays.append(relay)
+        relay.adapter = self.adapter = Adapter()
+        relay.config["model"] = cpu.MODEL
+        self.frames = []
+        from charis import relay
+        original = relay.read
+
+        async def observe(*args, **kwargs):
+            value = await original(*args, **kwargs)
+            if "payload" in value:
+                self.frames.append(value)
+            return value
+        self.enterContext(patch.object(relay, "read", observe))
+        self.tasks.append(asyncio.create_task(self.relay.session()))
+        await test_mesh.until(lambda: self.placement["provider"] in self.service.registry.entries)
+        self.dispatch = self.service.dispatch
+        self.grants = self.service.mesh.disclosures
+
+    async def start(self):
+        self.dispatch("pin_runtime", self.pin)
+        task = self.dispatch("new_demo", {"fixture_id": "containment"})
+        self.dispatch("configure", dict(task_id=task, **self.placement))
+        rid = self.dispatch("run", {"task_id": task})["request_id"]
+        await test_mesh.until(lambda: rid in self.grants.pending)
+        return task, rid, self.grants.preview(rid)
+
+    async def test_exact_one_shot_delivery_and_replay(self):
+        task, rid, preview = await self.start()
+        self.assertFalse(self.frames)
+        self.assertFalse(self.adapter.checked.is_set())
+        with self.assertRaises(StoreError):
+            self.grants.approve(rid, "0" * 64)
+        self.assertFalse(self.frames)
+        self.grants.approve(rid, preview["scope"])
+        with self.assertRaises(StoreError):
+            self.grants.approve(rid, preview["scope"])
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertEqual(self.adapter.received, [(preview["payload"].encode(), DIGEST)])
+        self.assertEqual(len(self.frames), 1)
+        self.assertEqual(self.grants.preview(rid)["state"], "consumed")
+        self.assertEqual(self.service.core.status(task)["state"], "waiting")
+        with self.assertRaises(StoreError):
+            self.grants.approve(rid, preview["scope"])
+
+    async def test_reviewer_needs_own_grant_and_receives_only_excerpt(self):
+        self.dispatch("pin_runtime", dict(self.pin, role="reviewer"))
+        task = self.dispatch("new_demo", {"fixture_id": "delegation"})
+        self.dispatch("configure_reviewer", dict(task_id=task, **self.placement))
+        self.dispatch("run", {"task_id": task})
+        await test_mesh.until(lambda: self.grants.pending)
+        rid, = self.grants.pending
+        item = self.grants.preview(rid)
+        self.assertEqual(item["role"], "reviewer")
+        self.assertNotIn("CHARIS_PARENT_ONLY", item["payload"])
+        self.assertFalse(self.frames)
+        self.grants.approve(rid, item["scope"])
+        await test_mesh.until(lambda: self.service.core.status(task)["state"] == "waiting")
+        self.assertEqual(self.adapter.received, [(item["payload"].encode(), DIGEST)])
+
+    async def test_drift_at_verification_sends_no_material(self):
+        self.adapter.reject = True
+        task, rid, item = await self.start()
+        self.grants.approve(rid, item["scope"])
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertTrue(self.adapter.checked.is_set())
+        self.assertEqual(self.grants.preview(rid)["state"], "invalidated")
+        self.assertEqual(self.service.core.status(task)["state"], "paused")
+        self.assertFalse(self.frames)
+
+    async def test_recovery_invalidates_approval_before_send(self):
+        task, rid, item = await self.start()
+        self.grants.approve(rid, item["scope"])
+        Core(self.store)
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertEqual(self.grants.preview(rid)["state"], "invalidated")
+        self.assertFalse(self.frames)
+
+    async def test_expiry_during_verification(self):
+        self.adapter.release.clear()
+        task, rid, item = await self.start()
+        self.grants.approve(rid, item["scope"])
+        await test_mesh.until(self.adapter.checked.is_set)
+        self.grants.pins[self.device, "answer"] = (item["fingerprint"], DIGEST, 0)
+        self.adapter.release.set()
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertFalse(self.frames)
+
+    async def test_revoke_during_verification(self):
+        self.adapter.release.clear()
+        task, rid, item = await self.start()
+        self.grants.approve(rid, item["scope"])
+        await test_mesh.until(self.adapter.checked.is_set)
+        self.service.mesh.revoke(self.device)
+        self.adapter.release.set()
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertEqual(self.service.core._request(rid)["status"], "invalidated")
+        self.assertFalse(self.frames)
+
+    async def test_no_approval_for_regular_task_or_wrong_certificate(self):
+        with self.assertRaises(StoreError):
+            self.dispatch("pin_runtime", dict(self.pin, fingerprint="0"*64))
+        self.dispatch("pin_runtime", self.pin)
+        with self.assertRaises(StoreError):
+            self.dispatch("configure", dict(task_id=self.service.core.new("private"), **self.placement))
+        self.assertFalse(self.frames)
+
+    def test_closed_schemas(self):
+        for field in ("role", "runtime"):
+            bad = dict(role="answer", runtime=DIGEST)
+            bad[field] = "unknown"
+            with self.assertRaises(StoreError):
+                validate(message("prepare", request_id="a"*32, model=cpu.MODEL, **bad))
+            with self.assertRaises(StoreError):
+                validate_command(dict(v=2, command="pin_runtime", args={**self.pin, **bad}))

@@ -55,6 +55,9 @@ def validate_command(message):
         "configure_reviewer": ({"task_id", "provider", "model", "device"}, {"task_id", "provider", "model", "device", "material"}),
         "review_decision": ({"task_id", "delegation_id", "revision", "decision"}, {"task_id", "delegation_id", "revision", "decision", "provider", "model", "device"}),
     }
+    for name, keys in (("pin_runtime", {"device", "fingerprint", "runtime", "role"}),
+                       ("disclosure", {"request_id"}), ("approve_disclosure", {"request_id", "scope"})):
+        fields[name] = (keys, keys)
     if command not in fields or not fields[command][0] <= set(args) <= fields[command][1]:
         raise ProtocolError("Unknown command or invalid command fields.")
     for key in ("task_id", "after", "limit", "queue_id", "question_index", "revision"):
@@ -75,6 +78,11 @@ def validate_command(message):
         raise ProtocolError("Invalid request ID.")
     if "fingerprint" in args and (type(args["fingerprint"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", args["fingerprint"])):
         raise ProtocolError("Invalid certificate fingerprint.")
+    for field in ("runtime", "scope"):
+        if field in args and (type(args[field]) is not str or not re.fullmatch("[0-9a-f]{64}", args[field])):
+            raise ProtocolError("Invalid disclosure digest")
+    if "role" in args and args["role"] not in ("answer", "reviewer"):
+        raise ProtocolError("Invalid managed role")
     if "delegation_id" in args and (type(args["delegation_id"]) is not str or not re.fullmatch(r"[0-9a-f]{32}", args["delegation_id"])):
         raise ProtocolError("Invalid delegation ID")
     if "decision" in args:
@@ -156,6 +164,12 @@ class CoreService:
             return {"stopping": True}
         if command == "inventory":
             return self.registry.inventory()
+        if command == "pin_runtime":
+            return self.mesh.disclosures.pin(**args)
+        if command == "disclosure":
+            return self.mesh.disclosures.preview(**args)
+        if command == "approve_disclosure":
+            return self.mesh.disclosures.approve(**args)
         if command == "invite":
             return self.mesh.invite()
         if command == "devices":

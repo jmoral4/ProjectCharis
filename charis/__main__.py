@@ -39,6 +39,14 @@ def main(argv=None):
     approve.add_argument("fingerprint")
     revoke = commands.add_parser("revoke-device", help="revoke device and invalidate its outstanding work")
     revoke.add_argument("device")
+    pin = commands.add_parser("pin-runtime", help="pin an independently checked synthetic runtime for 15 minutes")
+    for key in ("device", "fingerprint", "runtime"):
+        pin.add_argument(key)
+    pin.add_argument("role", choices=("answer", "reviewer"))
+    commands.add_parser("disclosure", help="inspect exact pending material or a prior decision").add_argument("request_id")
+    grant = commands.add_parser("approve-disclosure", help="approve one displayed synthetic attempt")
+    grant.add_argument("request_id")
+    grant.add_argument("scope")
     commands.add_parser("ping", help="check the running Core")
     commands.add_parser("shutdown", help="stop Core, pausing unfinished work")
     inventory = commands.add_parser("inventory", help="list approved models and current capabilities")
@@ -126,6 +134,12 @@ def main(argv=None):
                 raise StoreError("The objective must be valid UTF-8.") from None
             validate_objective(objective)
         command_args = {}
+        if args.command == "pin-runtime":
+            command_args.update(device=args.device, fingerprint=args.fingerprint, runtime=args.runtime, role=args.role)
+        if args.command in ("disclosure", "approve-disclosure"):
+            command_args["request_id"] = args.request_id
+        if args.command == "approve-disclosure":
+            command_args["scope"] = args.scope
         if getattr(args, "task_id", None) is not None:
             command_args["task_id"] = args.task_id
         if args.command == "new":

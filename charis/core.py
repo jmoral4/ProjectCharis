@@ -181,6 +181,7 @@ class Core(ReviewFlow):
     def recover(self):
         """The exclusive owner pauses abandoned work once, without dispatching."""
         with self.store._transaction():
+            self.db.execute("UPDATE disclosures SET state='invalidated' WHERE state='approved'")
             pending = self.db.execute("SELECT id,task_id FROM queue_items WHERE state='pending'").fetchall()
             for row in pending:
                 self.db.execute("UPDATE queue_items SET state='interrupted', reason='core_restarted' WHERE id=?", (row["id"],))

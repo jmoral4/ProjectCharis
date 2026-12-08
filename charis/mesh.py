@@ -10,6 +10,7 @@ import time
 import uuid
 from .certificates import context, fingerprint, issue
 from .errors import StoreError
+from .disclosure import Disclosures, MODEL
 from .keyvault import KeyVault
 from .provider import ProviderError, OutputLimitExceeded
 from .relay_files import read_json
@@ -50,6 +51,10 @@ class Peer:
         self.acked = False
         self.allow_chunks = False
         self.last_inventory = None
+        self.runtime = None
+        self.expected = None
+        self.wake = None
+        self.sent = False
 
 
 class Mesh:
@@ -68,6 +73,7 @@ class Mesh:
         self.device_slots = set()
         self.reports = {}
         self.peers = {}
+        self.disclosures = Disclosures(self)
         self.cancel_reconnect_until = {}
         self.signers = asyncio.Semaphore(2)
         for row in self.db.execute("SELECT * FROM devices WHERE model IS NOT NULL"):
@@ -200,6 +206,8 @@ class Mesh:
         entry = self.service.registry.entries.get("relay:" + peer.device)
         if entry:
             entry.update(ready=False, loaded=None, roles=[], reason=reason)
+        if peer.wake:
+            peer.wake.set()
         if peer.pending:
             self.core.fail_request(peer.pending, reason, "failed")
         if peer.future and not peer.future.done():
@@ -241,12 +249,22 @@ class Mesh:
                 kind = value["kind"]
                 if self.peers.get(device) is not peer:
                     raise ProtocolError("Relay session is closed")
+                if kind == "managed_inventory":
+                    if value["model"] != MODEL or set(value["roles"]) - {"answer", "reviewer"}:
+                        raise ProtocolError("Invalid managed inventory")
+                    kind = "inventory"
+                elif kind == "inventory" and value["model"] == MODEL:
+                    raise ProtocolError("Managed model requires runtime binding")
                 if kind in ("inventory", "ping"):
                     self.admit_report(device, kind, time.monotonic())
                 row = self.allowed(peer.device)  # Revocation applies to every message.
                 if kind == "inventory":
                     if value["revision"] <= peer.revision:
                         raise ProtocolError("Stale inventory revision")
+                    if peer.pending and (peer.runtime != value.get("runtime") or not value["ready"]
+                                         or value["model"] != row["model"]):
+                        raise ProtocolError("Placement changed during operation")
+                    peer.runtime = value.get("runtime")
                     peer.revision, peer.last_inventory = value["revision"], time.monotonic()
                     self.db.execute("UPDATE devices SET last_seen=?,model=?,inventory_revision=inventory_revision+1 WHERE id=?", (time.time(), value["model"], peer.device))
                     provider = "relay:" + peer.device
@@ -258,7 +276,14 @@ class Mesh:
                     self.service.pump()
                 elif kind == "ping":
                     await peer.send(message("pong"))
+                elif kind == "bound":
+                    if value != peer.expected:
+                        raise ProtocolError("Unexpected runtime receipt")
+                    peer.expected = None
+                    peer.wake.set()
                 elif kind in ("ack", "chunk", "result", "error"):
+                    if not peer.sent and kind != "error":
+                        raise ProtocolError("Response before disclosure")
                     if value["request_id"] != peer.pending or peer.future is None or peer.future.done():
                         raise ProtocolError("Unexpected or duplicate attempt")
                     if kind == "ack":
@@ -276,6 +301,8 @@ class Mesh:
                     else:
                         error = OutputLimitExceeded if value["reason"] == "output_limit" else ProviderError
                         peer.future.set_exception(error("Relay declined or failed work"))
+                        if peer.wake:
+                            peer.wake.set()
                 else:
                     raise ProtocolError("Unexpected Relay operation")
         except (StoreError, OSError, ValueError, TimeoutError, asyncio.IncompleteReadError):
@@ -300,19 +327,60 @@ class Mesh:
         if (peer is None or peer.last_inventory is None
                 or time.monotonic() - peer.last_inventory > STALE_SECONDS or peer.pending):
             raise ProviderError("Relay unavailable")
-        entry = self.service.registry.entries.get("relay:" + request["device"])
         role = envelope_role(decode(payload))
-        if (not entry or not entry["ready"] or entry["model"] != request["model"]
-                or role not in entry["roles"]):
-            raise ProviderError("Relay placement changed before send")
+        managed = request["model"] == MODEL
+        runtime = peer.runtime
+
+        def current():
+            self.allowed(peer.device)
+            entry = self.service.registry.entries.get("relay:" + peer.device)
+            live = self.core._request(request["id"])
+            session = self.db.execute("""SELECT s.* FROM sessions s JOIN tasks t ON t.session_id=s.id
+                                         WHERE t.id=?""", (request["task_id"],)).fetchone()
+            if (self.peers.get(peer.device) is not peer or peer.runtime != runtime
+                    or peer.pending != request["id"] or future.done()
+                    or time.monotonic() - peer.last_inventory > STALE_SECONDS
+                    or not entry or not entry["ready"] or entry["model"] != request["model"]
+                    or role not in entry["roles"] or request["provider"] != "relay:" + peer.device
+                    or not session or session["mode"] != "synthetic"
+                    or any(session[k] != request[k] for k in ("provider", "model", "device"))
+                    or self.core.clock() >= request["deadline"] or not self.core._is_active(live)):
+                raise ProviderError("Relay placement changed before send")
+
+        def authorize():
+            current()
+            if managed:
+                self.disclosures.consume(peer, request, role, payload)
+            peer.sent = True
+
         peer.pending, peer.acked = request["id"], False
         peer.allow_chunks = role == "answer"
         future = peer.future = asyncio.get_running_loop().create_future()
         try:
-            await peer.send(message("dispatch", request_id=request["id"], model=request["model"],
-                payload=payload.decode(), timeout=max(1, min(90, math.ceil(request["deadline"] - time.time())))))
+            current()
+            fields = dict(request_id=request["id"], model=request["model"])
+            if managed:
+                item, peer.wake = self.disclosures.begin(peer, request, role, payload)
+                await peer.wake.wait()
+                current()
+                fields.update(role=role, runtime=runtime)
+                peer.wake = asyncio.Event()
+                def preparing():
+                    current()
+                    self.disclosures.check(peer, request, role)
+                    peer.expected = message("bound", **fields)
+                await peer.send(message("prepare", **fields), guard=preparing)
+                await peer.wake.wait()
+                if peer.expected is not None:
+                    raise ProviderError("Runtime verification failed")
+            await peer.send(message("bound_dispatch" if managed else "dispatch", **fields,
+                payload=payload.decode(), timeout=max(1, min(90, math.ceil(request["deadline"] - self.core.clock())))),
+                guard=authorize)
             return await future
         finally:
+            self.disclosures.finish(request["id"])
+            peer.expected = peer.wake = None
+            peer.sent = False
             # Close on cancellation/timeout. Reconnect cannot resurrect this attempt.
             if not future.done() or future.cancelled():
                 future.cancel()
