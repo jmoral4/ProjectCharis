@@ -81,7 +81,10 @@ class Store:
             else:
                 self._lock_posix()
             database = self.path / DATABASE
-            mode = "rw" if database.exists() else "rwc"
+            if os.name == "nt":
+                from .relay_files import ensure_private_database
+                ensure_private_database(database)
+            mode = "rw" if os.name == "nt" or database.exists() else "rwc"
             self.connection = sqlite3.connect(database.as_uri() + "?mode=" + mode, uri=True, isolation_level=None)
             self.connection.row_factory = sqlite3.Row
             self.connection.execute("PRAGMA foreign_keys = ON")

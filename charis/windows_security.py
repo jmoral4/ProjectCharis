@@ -1,5 +1,7 @@
 """Owner-only Windows state ACLs. Imported only on Windows; no pywin32 required."""
+from contextlib import contextmanager
 import ctypes as C
+import os
 from ctypes import wintypes as W
 from .errors import StoreError
 
@@ -41,22 +43,55 @@ def user_sid(advapi, kernel):
     finally: kernel.CloseHandle(token)
 
 
-def restrict_new_directory(path):
-    advapi, kernel = api()
+class Attributes(C.Structure):
+    _fields_ = [("size", W.DWORD), ("descriptor", C.c_void_p), ("inherit", W.BOOL)]
+
+
+@contextmanager
+def private_attributes(advapi, kernel, *, directory=False):
+    # TokenOwner may be Administrators on elevated runners. Supply TokenUser
+    # and a protected DACL at creation, never change an existing object's owner.
     sid = user_sid(advapi, kernel)
-    # Protected, inheritable full control for the user and LocalSystem only.
+    acl = f"(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)" if directory else f"(A;;FA;;;{sid})"
     descriptor = C.c_void_p()
-    advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [W.LPCWSTR, W.DWORD, C.POINTER(C.c_void_p), C.c_void_p]
-    advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = W.BOOL
-    if not advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            f"D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)", 1, C.byref(descriptor), None):
+    convert = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [W.LPCWSTR, W.DWORD, C.POINTER(C.c_void_p), C.c_void_p]
+    convert.restype = W.BOOL
+    if not convert(f"O:{sid}D:P{acl}", 1, C.byref(descriptor), None):
         raise StoreError("Cannot create private Windows state ACL")
     try:
-        advapi.SetFileSecurityW.argtypes = [W.LPCWSTR, W.DWORD, C.c_void_p]
-        advapi.SetFileSecurityW.restype = W.BOOL
-        if not advapi.SetFileSecurityW(str(path), 0x80000004, descriptor):
-            raise StoreError("Cannot protect Windows state directory")
-    finally: kernel.LocalFree(descriptor)
+        yield Attributes(C.sizeof(Attributes), descriptor, False)
+    finally:
+        kernel.LocalFree(descriptor)
+
+
+def create_directory(path):
+    advapi, kernel = api()
+    kernel.CreateDirectoryW.argtypes = [W.LPCWSTR, C.POINTER(Attributes)]
+    kernel.CreateDirectoryW.restype = W.BOOL
+    with private_attributes(advapi, kernel, directory=True) as attrs:
+        if not kernel.CreateDirectoryW(str(path), C.byref(attrs)):
+            raise C.WinError(C.get_last_error())
+
+
+def create_file(path, *, read_write=False, exclusive=False):
+    """Return a new binary descriptor. CREATE_NEW never opens an existing file."""
+    import msvcrt
+    advapi, kernel = api()
+    create = kernel.CreateFileW
+    create.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, C.POINTER(Attributes), W.DWORD, W.DWORD, W.HANDLE]
+    create.restype = W.HANDLE
+    access = 0xC0000000 if read_write else 0x40000000  # GENERIC_READ | WRITE, or WRITE
+    with private_attributes(advapi, kernel) as attrs:
+        handle = create(str(path), access, 0 if exclusive else 3, C.byref(attrs), 1, 0x80, None)
+        if handle == W.HANDLE(-1).value:
+            raise C.WinError(C.get_last_error())
+    try:
+        flags = os.O_RDWR if read_write else os.O_WRONLY
+        return msvcrt.open_osfhandle(handle, flags | os.O_BINARY | os.O_NOINHERIT)
+    except BaseException:
+        kernel.CloseHandle(handle)
+        raise
 
 
 def verify(path):

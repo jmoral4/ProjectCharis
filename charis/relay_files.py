@@ -26,23 +26,37 @@ def directory(path):
     # Reject linked ancestors too, except OS aliases resolved in the parent.
     path = path.parent.resolve() / path.name
     try:
-        path.mkdir(mode=0o700, parents=True)
+        if os.name == "nt":
+            from .windows_security import create_directory
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            create_directory(path)
+        else:
+            path.mkdir(mode=0o700, parents=True)
     except FileExistsError:
         pass
-    else:
-        if os.name == "nt":
-            from .windows_security import restrict_new_directory
-            restrict_new_directory(path)
     check(path, True)
     return path
 
 
 def write_new(path, data):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    if os.name == "nt":
+        from .windows_security import create_file
+        fd = create_file(path)
+    else:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as file:
         file.write(data)
         file.flush()
         os.fsync(file.fileno())
+
+
+def ensure_private_database(path):
+    """Pre-create a Windows SQLite database with TokenUser as the owner."""
+    try:
+        write_new(path, b"")
+    except FileExistsError:
+        pass
+    check(path)
 
 
 def read_json(path):
