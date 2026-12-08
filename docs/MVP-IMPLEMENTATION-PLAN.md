@@ -53,8 +53,17 @@ not complete. Track these increments against their actual acceptance gates:
 
 Containment evidence and disclosure grants remain required before private use;
 neither successful pairing nor this local model run relaxes the synthetic-only gate.
-Milestone 4 then adds one-level reviewer delegation using the authenticated Relay
-path, with one accepted result and parent continuation across retries.
+**Milestone 4 implementation status — 8 December 2026.** One-level model-proposed
+reviewer delegation now runs through local providers and authenticated Relays.
+Core stores a scoped disclosure grant, child assignment and shared turn budget;
+changed criteria/reassignment require revision-bound approval. Accepted review and
+one parent continuation commit atomically. Desktop/CLI expose inspection, retry,
+reassignment, skip and parent cancellation. Real Qwen3 main/reviewer calls through
+a packaged local Relay passed completed-review synthesis and truthful skipped-review
+handling. See [reviewer setup](REVIEWER-DELEGATION.md) and
+[validation evidence and failed attempts](REVIEWER-VALIDATION.md).
+Windows RTX and the full three-device release exercise remain pending; the local
+run does not close those gates or establish containment.
 
 1. Follow [CONTRIBUTING.md](../CONTRIBUTING.md) for hooks and commit subjects. Use a local virtual environment with no runtime packages. On this Mac, prefer `/opt/homebrew/bin/python3`. It reported Python 3.15.2 and SQLite 3.54.1 and created an in-memory FTS5 table on 6 December. The default system Python was 3.9.6. Record the chosen interpreter in the development instructions.
 2. Create `charis/__init__.py`, `charis/__main__.py`, `charis/store.py`, `tests/__init__.py` and `tests/test_restart.py`. Use `argparse`, `sqlite3`, `unittest` and a temporary state directory. Put the environment outside the checkout or ignore it before creating it.
@@ -146,7 +155,7 @@ Add tables and fields as their features land. Keep FTS5 disposable and rebuild i
 
 **Recovery.** Desktop exit or CLI Ctrl-C detaches the viewer. On Core restart, take the exclusive lock, pause abandoned running tasks once, invalidate their requests and advance their revisions. Resume from committed data with new attempt IDs. Test crashes on both sides of each commit.
 
-A parent awaiting a child stays blocked until Core records a result or an owner decision. On connection loss, mark the review interrupted. Within its deadline the owner can wait for the same authenticated Relay to reconnect and return the original attempt. To retry or reassign, atomically invalidate that attempt before creating another. Recheck disclosure permissions for the new destination. To continue without review, close the child and record the gap. Expiry pauses the turn. Parent cancellation invalidates every outstanding child before sending best-effort stop requests. Discard late results even if remote computation continues.
+A parent awaiting a child stays blocked until Core records a result or an owner decision. On connection loss, the current implementation invalidates the attempt and marks the review interrupted. The owner can wait for readiness, then explicitly retry with a new attempt, reassign or continue without review. Returning the original disconnected attempt is not implemented. Reassignment invalidates old work before changing placement and requires a fresh disclosure approval for the new destination. To continue without review, close the child and record the gap. Expiry pauses the turn. Parent cancellation invalidates every outstanding child before sending best-effort stop requests. Discard late results even if remote computation continues.
 
 Deduplicate dispatches at Relay by attempt ID. Report an uncertain outcome after lost execution state. Require explicit retry in that case. Core accepts only the active attempt from the bound device and commits the child result and parent continuation together. A unique delegation ID prevents duplicate continuations. Streaming chunks carry attempt IDs and increasing sequence numbers. Keep partial text provisional, bound the cumulative bytes and replace it with the committed answer on completion.
 
@@ -161,7 +170,7 @@ Core validates one bounded UTF-8 JSON object for each proposed model operation. 
 | Operation | Only additional fields | Core behavior |
 | --- | --- | --- |
 | `delegate` | `role`, `criteria`, `refs` | Allow only the main agent to request the configured reviewer once per turn. Resolve references to approved excerpts from this turn and check the criteria for disclosure too. |
-| `answer` | `text`, `refs` | Validate references against supplied evidence. Commit a child result or return the main answer to the owner. |
+| `answer` | `text`, `refs`; `review_status` when a review result is supplied | Validate references against supplied evidence. Commit a child result or return the main answer to the owner. Final synthesis must cite the review reference and match Core's completed/skipped status. |
 
 A reference identifies a Core-issued excerpt or event supplied to this turn. For the MVP, use owner-selected text pasted into the chat. Reject unknown operations, invented references, cross-session IDs, recursive delegation and model-supplied destinations. Check support for cited claims separately from identifier validity.
 

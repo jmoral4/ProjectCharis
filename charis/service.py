@@ -12,7 +12,7 @@ import threading
 from .core import Core
 from .ipc import (IO_TIMEOUT, MAX_COMMAND_BYTES, MAX_RESPONSE_BYTES, PROTOCOL_VERSION,
                   ProtocolError, check_socket, decode, encode, frame, require_owner, socket_path)
-from .provider import SCRIPT_SCENARIOS, ScriptedProvider, CapabilityUnavailable
+from .provider import SCRIPT_SCENARIOS, ScriptedProvider, CapabilityUnavailable, OutputLimitExceeded
 from .providers import ProviderRegistry, SYNTHETIC_FIXTURES
 from .store import Store, StoreError, validate_objective
 from .mesh import Mesh
@@ -47,10 +47,14 @@ def validate_command(message):
         "invite": (set(), set()), "devices": (set(), set()),
         "approve_device": ({"device", "fingerprint"}, {"device", "fingerprint"}),
         "revoke_device": ({"device"}, {"device"}),
+        "review": ({"task_id"}, {"task_id"}),
+        "clear_reviewer": ({"task_id"}, {"task_id"}),
+        "configure_reviewer": ({"task_id", "provider", "model", "device"}, {"task_id", "provider", "model", "device", "material"}),
+        "review_decision": ({"task_id", "delegation_id", "revision", "decision"}, {"task_id", "delegation_id", "revision", "decision", "provider", "model", "device"}),
     }
     if command not in fields or not fields[command][0] <= set(args) <= fields[command][1]:
         raise ProtocolError("Unknown command or invalid command fields.")
-    for key in ("task_id", "after", "limit", "queue_id", "question_index"):
+    for key in ("task_id", "after", "limit", "queue_id", "question_index", "revision"):
         if key in args:
             low, high = (0, 2**63 - 1) if key in ("after", "question_index") else (1, 20 if key == "limit" else 2**63 - 1)
             if type(args[key]) is not int or not low <= args[key] <= high:
@@ -68,6 +72,14 @@ def validate_command(message):
         raise ProtocolError("Invalid request ID.")
     if "fingerprint" in args and (type(args["fingerprint"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", args["fingerprint"])):
         raise ProtocolError("Invalid certificate fingerprint.")
+    if "delegation_id" in args and (type(args["delegation_id"]) is not str or not re.fullmatch(r"[0-9a-f]{32}", args["delegation_id"])):
+        raise ProtocolError("Invalid delegation ID")
+    if "decision" in args:
+        if args["decision"] not in ("approve", "retry", "reassign", "skip"):
+            raise ProtocolError("Unknown review decision")
+        placement = {"provider", "model", "device"} & set(args)
+        if placement != ({"provider", "model", "device"} if args["decision"] == "reassign" else set()):
+            raise ProtocolError("Only reassignment takes a complete placement")
     for key in ("objective", "question"):
         if key in args:
             validate_objective(args[key])
@@ -150,10 +162,34 @@ class CoreService:
             session = self.core.chat(args["task_id"])["session"]
             self.registry.resolve(args["provider"], args["model"], args["device"], session["mode"])
             return self.core.configure(args["task_id"], args["provider"], args["model"], args["device"])
+        if command == "review":
+            return self.core.reviews(args["task_id"])
+        if command == "clear_reviewer":
+            return self.core.clear_reviewer(args["task_id"])
+        if command == "configure_reviewer":
+            mode = self.core.chat(args["task_id"])["session"]["mode"]
+            self.registry.resolve(args["provider"], args["model"], args["device"], mode)
+            return self.core.configure_reviewer(args["task_id"], args["provider"], args["model"], args["device"], args.get("material"))
+        if command == "review_decision":
+            delegation = self.core.review_parent(args["task_id"])
+            if delegation is None or delegation["id"] != args["delegation_id"]:
+                raise StoreError("Unknown current review")
+            placement = None
+            if args["decision"] in ("approve", "retry", "reassign"):
+                chosen = args if args["decision"] == "reassign" else delegation
+                mode = self.core.chat(args["task_id"])["session"]["mode"]
+                self.registry.resolve(chosen["provider"], chosen["model"], chosen["device"], mode)
+                if args["decision"] == "reassign": placement = (args["provider"], args["model"], args["device"])
+            result = self.core.review_action(args["task_id"], args["delegation_id"], args["revision"], args["decision"], placement)
+            self.pump()
+            return result
         if command == "retry_queue":
             row = self.core.queue_status(args["queue_id"])["queue"]
             if row["state"] not in ("interrupted", "failed"):
                 raise StoreError("Only interrupted or failed queued work can be retried.")
+            delegation = self.core.db.execute("SELECT parent_turn_id FROM delegations WHERE continuation_queue_id=?", (row["id"],)).fetchone()
+            if delegation and delegation["parent_turn_id"] != self.core.store.task(row["task_id"])["active_turn_id"]:
+                raise StoreError("This review continuation belongs to an older turn")
             current_provider = self.core.chat(row["task_id"])["session"]["provider"]
             return self.enqueue(row["task_id"], row["command"], row["question"], bool(row["new_turn"]), (row["script"] if current_provider in ("scripted", "scripted-b") else None), retry=True, retry_of=row["id"])
         if command == "demo_ask":
@@ -166,14 +202,8 @@ class CoreService:
             task_id = args["task_id"]
             return self.enqueue(task_id, command, args.get("question"), args.get("new_turn", False), args.get("script"))
         if command == "cancel":
-            task = self.core.status(args["task_id"])
             result = self.core.cancel(args["task_id"])
-            job = self.jobs.get(task["active_request_id"])
-            if job:
-                job[1].set()  # Persistence precedes best-effort compute cancellation.
-                request = self.core.request_status(task["active_request_id"])["request"]
-                self.registry.cancel(request["provider"], request["id"])
-                self.mesh.cancel(request["device"], request["id"])
+            self.pump()
             return result
         if command == "new":
             return self.core.new(args["objective"])
@@ -211,6 +241,13 @@ class CoreService:
     def pump(self):
         if self.stopping or self.failed:
             return
+        self.core.expire_reviews()
+        for request_id, (_, cancel) in list(self.jobs.items()):
+            request = self.core.request_status(request_id)["request"]
+            if request["status"] != "in_flight":
+                cancel.set()
+                self.registry.cancel(request["provider"], request_id)
+                self.mesh.cancel(request["device"], request_id)
         rows = self.core.db.execute("SELECT * FROM queue_items WHERE state='pending' ORDER BY CASE WHEN command IN ('run','resume') THEN 0 ELSE 1 END,id").fetchall()
         seen = set()
         for row in rows:
@@ -285,6 +322,8 @@ class CoreService:
                 self.registry.cancel(request["provider"], request_id)
                 self.mesh.cancel(request["device"], request_id)
                 raise
+            except OutputLimitExceeded:
+                self.core.fail_request(request_id, "output_limit", "failed")
             except CapabilityUnavailable:
                 self.registry.entries[request["provider"]].update(streaming=False, ready=False, reason="streaming_unsupported")
                 self.core.fail_request(request_id, "streaming_unavailable", "failed")

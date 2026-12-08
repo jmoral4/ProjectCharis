@@ -16,7 +16,7 @@ from .certificates import context, fingerprint, request_key
 from .errors import StoreError
 from .keyvault import KeyVault
 from .local_provider import LocalProvider
-from .provider import ProviderError
+from .provider import ProviderError, OutputLimitExceeded
 from .relay_files import check, lock, read_json, save_json
 from .relay_protocol import HEARTBEAT_SECONDS, message, read, send, validate
 from .wire import decode, ProtocolError
@@ -154,8 +154,8 @@ class Relay:
                 model=self.config["model"], cancel=cancel, on_chunk=chunk))
             raw = await asyncio.wait_for(asyncio.shield(worker), value["timeout"])
             await send(self.writer, message("result", request_id=request_id, payload=raw.decode()))
-        except (OSError, StoreError, ProviderError, ValueError, TimeoutError):
-            try: await send(self.writer, message("error", request_id=request_id, reason="provider_failed"))
+        except (OSError, StoreError, ProviderError, ValueError, TimeoutError) as error:
+            try: await send(self.writer, message("error", request_id=request_id, reason="output_limit" if isinstance(error, OutputLimitExceeded) else "provider_failed"))
             except (OSError, TimeoutError): pass
         finally:
             cancel.set(); self.adapter.cancel(request_id)
@@ -191,7 +191,7 @@ class Relay:
                 if value["model"] != self.config["model"]:
                     await send(writer, message("error", request_id=request_id, reason="model_unavailable")); continue
                 payload = decode(value["payload"].encode())
-                if (type(payload) is not dict or set(payload) != {"v", "request_id", "objective", "input", "checkpoint"}
+                if (type(payload) is not dict or not {"v", "request_id", "objective", "input", "checkpoint"} <= set(payload) <= {"v", "request_id", "objective", "input", "checkpoint", "work"}
                         or type(payload["v"]) is not int or payload["v"] != 1 or payload["request_id"] != request_id):
                     raise ProtocolError("Invalid inference envelope")
                 if self.db.execute("SELECT count(*) FROM attempts").fetchone()[0] >= 10000:

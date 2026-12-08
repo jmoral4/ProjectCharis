@@ -7,10 +7,11 @@ struct PreviewMain {
     @MainActor static func main() throws {
         _ = NSApplication.shared
         NSApplication.shared.setActivationPolicy(.accessory)
-        let model = ChatStore.preview()
+        let reviewing = CommandLine.arguments.contains("--review")
+        let model = reviewing ? ChatStore.reviewPreview() : ChatStore.preview()
         let root = DesktopView(store: model).preferredColorScheme(.light)
         let view = NSHostingView(rootView: root)
-        let bounds = NSRect(x: 0, y: 0, width: 1140, height: 800)
+        let bounds = NSRect(x: 0, y: 0, width: 1140, height: reviewing ? 1000 : 800)
         let window = NSWindow(contentRect: bounds, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.contentView = view
         view.frame = bounds

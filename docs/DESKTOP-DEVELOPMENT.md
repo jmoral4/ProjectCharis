@@ -66,6 +66,11 @@ default engine when upgrading the toolchain.
   Core pauses in-flight attempts and marks unspent queued commands **interrupted**;
   neither is silently reissued. **Retry queued work** explicitly readmits an
   interrupted command. The original input stays in the durable queue record.
+- **Configure reviewer** selects the reviewer separately from the main model and
+  records the approved excerpt, criteria and both role instructions. The bundled
+  **Delegated cache review** demo supplies fixed synthetic material. Its child card
+  shows progress/result and supports inspection, revision-bound approval, retry,
+  reassignment and continuing without review. See [reviewer setup](REVIEWER-DELEGATION.md).
 
 Schema 3 migrates both earlier store versions transactionally. Existing task,
 event, audit, turn, request and checkpoint IDs are preserved. Model/provider fields
@@ -77,6 +82,11 @@ Schema 4 removes local-only placement constraints and adds durable devices and
 invitations. Existing sessions, queues, checkpoints and audit records are preserved.
 The device selector filters models to the selected machine. Saved Relay placements
 remain visible as offline after restart until fresh authenticated inventory arrives.
+
+Schema 5 adds reviewer settings, scoped parent/child records and blocked/completed
+states. Children are inspected beneath their parent rather than listed as unrelated
+chats. Their displayed call count comes from the shared parent turn. A parent waiting
+for review can queue follow-ups, but they run only after its current synthesis.
 
 ## Configuring a local endpoint
 
@@ -105,8 +115,9 @@ the model is already loaded and that the server will not evict another active mo
 before using it. On this shared development Mac, check memory and existing inference
 work first; use a small model and do not interrupt Sentinel's Qwen4 tests.
 
-The adapter requests streaming with tools disabled and caps output at 2,048 requested
-tokens. Actual text and answer envelopes remain byte-bounded. It rejects tool calls,
+The adapter requests streaming with tools disabled and caps ordinary output at 2,048
+requested tokens; structured review calls use 4,096. Actual text and answer envelopes
+remain byte-bounded. It rejects tool calls,
 unexpected model variants, truncated streams, output-cap finishes and unsupported
 streaming responses. If streaming is unsupported, inventory marks that capability
 unavailable until Core is restarted after the endpoint is fixed. Unknown endpoint

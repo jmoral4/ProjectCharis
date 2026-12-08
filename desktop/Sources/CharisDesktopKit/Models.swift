@@ -9,7 +9,8 @@ public struct ChatSummary: Decodable, Identifiable, Sendable {
     public let remainingCalls: Int?
     public let deadline: Double?
     public let historyCursor: Int64
-    public var canResume: Bool { lifecycleState == "paused" }
+    public let parentTaskId: Int64?
+    public var canResume: Bool { lifecycleState == "paused" && parentTaskId == nil }
     public var exhausted: Bool { remainingCalls == 0 || (deadline ?? .infinity) <= Date().timeIntervalSince1970 }
 }
 

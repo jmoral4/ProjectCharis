@@ -10,7 +10,7 @@ import uuid
 from .certificates import context, fingerprint, issue
 from .errors import StoreError
 from .keyvault import KeyVault
-from .provider import ProviderError
+from .provider import ProviderError, OutputLimitExceeded
 from .relay_files import read_json
 from .relay_protocol import MAX_FRAME, STALE_SECONDS, message, read, send
 from .wire import ProtocolError
@@ -106,6 +106,7 @@ class Mesh:
             for row in self.db.execute("SELECT * FROM queue_items WHERE device=? AND state='pending'", (device,)).fetchall():
                 self.db.execute("UPDATE queue_items SET state='failed',reason='device_revoked' WHERE id=?", (row["id"],))
                 self.core.store.event(row["task_id"], "queue_failed", {"queue_id": row["id"], "reason": "device_revoked"}, outcome="denied", reason="device_revoked")
+                self.core.review_failed(row["task_id"])
         peer = self.peers.get(device)
         entry = self.service.registry.entries.get("relay:" + device)
         if entry:
@@ -206,7 +207,8 @@ class Mesh:
                         if not peer.acked: raise ProtocolError("Result before acknowledgement")
                         peer.future.set_result(value["payload"].encode())
                     else:
-                        peer.future.set_exception(ProviderError("Relay declined or failed work"))
+                        error = OutputLimitExceeded if value["reason"] == "output_limit" else ProviderError
+                        peer.future.set_exception(error("Relay declined or failed work"))
                 else:
                     raise ProtocolError("Unexpected Relay operation")
         except (StoreError, OSError, ValueError, TimeoutError, asyncio.IncompleteReadError):

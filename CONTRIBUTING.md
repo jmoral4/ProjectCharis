@@ -119,8 +119,12 @@ when truncated. Complete request and reply envelopes are at most 64 KiB, so an
 objective that fits storage may still be too large to run with its input and
 checkpoint. Oversized requests roll back without charging a call. Replies must
 satisfy the versioned answer contract; unknown operations/fields, duplicate keys,
-invalid UTF-8, invalid versions and references outside the supplied checkpoint
-are rejected. Delegation and tool operations are not implemented yet.
+invalid UTF-8, invalid versions and references outside supplied evidence
+are rejected. One-level reviewer delegation is now supported through a host-owned
+grant, child assignment and shared parent budget; see
+[reviewer setup and recovery](docs/REVIEWER-DELEGATION.md). Tool operations remain
+unimplemented. Structured review calls use phase-specific JSON instructions and
+buffer operation text until validation rather than exposing raw JSON as a transcript.
 
 Default state lives under `~/Library/Application Support/Charis/`. Use a directory
 outside the checkout, owned by your OS account with mode 0700. Charis creates
@@ -157,7 +161,8 @@ or 100,000 SQLite VM steps; use `events` pages for histories exceeding this budg
 These local IPC limits are separate from the provider's 64 KiB envelope.
 
 Schema 3 adds queues, placements, stream counters and session modes. Schema 4 adds
-devices/invitations and removes local-only placement constraints. Earlier stores
+devices/invitations and removes local-only placement constraints. Schema 5 adds
+reviewer settings, parent/child links, delegation records and blocked/completed states. Earlier stores
 migrate transactionally, preserving IDs, objectives, checkpoints, events and audits. Each assignment starts at
 `ready`, revision 1. Creation is one SQLite transaction. On opening Core, abandoned
 `running` tasks become `paused` once, their pending requests are invalidated, and

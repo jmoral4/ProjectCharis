@@ -13,10 +13,10 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from .schema import migrate_to_v2, migrate_to_v3, migrate_to_v4
+from .schema import migrate_to_v2, migrate_to_v3, migrate_to_v4, migrate_to_v5
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 MAX_OBJECTIVE_BYTES = 64 * 1024
 MAX_DATABASE_BYTES = 256 * 1024 * 1024
 MAX_SNAPSHOT_ROWS = 2000
@@ -106,7 +106,7 @@ class Store:
             self.connection.row_factory = sqlite3.Row
             self.connection.execute("PRAGMA foreign_keys = ON")
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3, SCHEMA_VERSION):
+            if version not in (0, 1, 2, 3, 4, SCHEMA_VERSION):
                 raise StoreError(f"Unsupported schema version {version}; this Charis supports version {SCHEMA_VERSION}.")
             page_size = self.connection.execute("PRAGMA page_size").fetchone()[0]
             pages = self.connection.execute("PRAGMA page_count").fetchone()[0]
@@ -134,6 +134,13 @@ class Store:
                         migrate_to_v4(self.connection)
                 finally:
                     self.connection.execute("PRAGMA foreign_keys = ON")
+            if version < 5:
+                self.connection.execute("PRAGMA foreign_keys = OFF")
+                try:
+                    with self._transaction():
+                        migrate_to_v5(self.connection)
+                finally:
+                    self.connection.execute("PRAGMA foreign_keys = ON")
             # Detect incomplete/foreign stores before accepting commands.
             for table, columns in (
                 ("tasks", "id, session_id, objective, state, revision, active_turn_id, checkpoint_event_id"),
@@ -145,6 +152,8 @@ class Store:
                 ("audit", "id, task_id, event_id, request_id, operation, outcome, reason_code, time"),
                 ("devices", "id, label, fingerprint, certificate, state, created_at, last_seen, model, inventory_revision"),
                 ("invitations", "digest, expires_at, consumed_by"),
+                ("delegations", "id,parent_task_id,parent_turn_id,child_task_id,state,continuation_queue_id"),
+                ("review_settings", "session_id,provider,model,device,excerpt,criteria,main_instructions,reviewer_instructions"),
             ):
                 self.connection.execute(f"SELECT {columns} FROM {table} LIMIT 0")
             return self

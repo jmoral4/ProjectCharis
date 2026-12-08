@@ -193,3 +193,37 @@ def migrate_to_v4(connection):
     if connection.execute("PRAGMA foreign_key_check").fetchone():
         raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
     connection.execute("PRAGMA user_version = 4")
+
+
+def migrate_to_v5(connection):
+    for table in ("tasks", "turns"):
+        sql = connection.execute("SELECT sql FROM sqlite_schema WHERE name=?", (table,)).fetchone()[0]
+        sql = sql.replace("CREATE TABLE " + table, "CREATE TABLE " + table + "_v5", 1)
+        sql = sql.replace('CREATE TABLE "' + table + '"', 'CREATE TABLE "' + table + '_v5"', 1)
+        sql = sql.replace("'paused','cancelled'", "'paused','cancelled','blocked','completed'")
+        connection.execute(sql)
+        connection.execute(f"INSERT INTO {table}_v5 SELECT * FROM {table}")
+        connection.execute(f"DROP TABLE {table}")
+        connection.execute(f"ALTER TABLE {table}_v5 RENAME TO {table}")
+    connection.execute("ALTER TABLE tasks ADD COLUMN parent_task_id INTEGER REFERENCES tasks(id)")
+    connection.execute("ALTER TABLE tasks ADD COLUMN parent_turn_id INTEGER REFERENCES turns(id)")
+    connection.execute("""CREATE TABLE review_settings (
+        session_id INTEGER PRIMARY KEY REFERENCES sessions(id),
+        provider TEXT NOT NULL, model TEXT NOT NULL, device TEXT NOT NULL,
+        excerpt TEXT NOT NULL, criteria TEXT NOT NULL, main_instructions TEXT NOT NULL,
+        reviewer_instructions TEXT NOT NULL
+    ) STRICT""")
+    connection.execute("""CREATE TABLE delegations (
+        id TEXT PRIMARY KEY, parent_task_id INTEGER NOT NULL REFERENCES tasks(id),
+        parent_turn_id INTEGER NOT NULL UNIQUE, child_task_id INTEGER NOT NULL UNIQUE REFERENCES tasks(id),
+        state TEXT NOT NULL CHECK(state IN ('approval','queued','running','interrupted','completed','skipped','cancelled')),
+        provider TEXT NOT NULL, model TEXT NOT NULL, device TEXT NOT NULL,
+        excerpt TEXT NOT NULL, criteria TEXT NOT NULL, instructions TEXT NOT NULL,
+        result_event_id INTEGER REFERENCES events(id), continuation_queue_id INTEGER UNIQUE REFERENCES queue_items(id),
+        parent_answer_event_id INTEGER REFERENCES events(id),
+        revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+        FOREIGN KEY(parent_task_id,parent_turn_id) REFERENCES turns(task_id,id)
+    ) STRICT""")
+    if connection.execute("PRAGMA foreign_key_check").fetchone():
+        raise sqlite3.IntegrityError("Migration violated foreign key constraints.")
+    connection.execute("PRAGMA user_version = 5")

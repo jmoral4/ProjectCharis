@@ -179,6 +179,11 @@ Windows credential backend uses the current user's
 
 ## Local verification
 
+Milestone 4 adds reviewer work envelopes and uses Relay protocol **2**. Rebuild and
+update Core and Relay together; older protocol-1 Relays fail closed. Pairing identity
+and configuration files remain usable. See [reviewer delegation](REVIEWER-DELEGATION.md)
+for scoped context, parent/child recovery and the separate live review validation.
+
 Verified on 7 December 2026: **103 offline tests**, **seven native checks**, the
 Desktop/Core integration exercise, standalone package startup/failure exit codes,
 and a macOS Keychain write/read/delete smoke test passed. SwiftPM still emits its

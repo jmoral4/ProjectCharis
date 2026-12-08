@@ -2,7 +2,7 @@
 
 Charis is a local-first personal AI assistant designed to run conversations and delegate work across your own computers. For each chat, you choose the main agent, any reviewer, and the model and device each uses.
 
-**Status** — Core and native macOS Desktop support durable concurrent chats. Milestone 3 now adds authenticated Relay pairing, revocation and manual device placement, validated locally over mutual TLS with real Qwen3 inference. A standalone Relay targets Windows and macOS; the two Windows RTX hosts still need their [remote smoke/integration checks](docs/REMOTE-SMOKE-CHECKLIST.md). Private model workloads remain blocked pending containment verification. See [Relay setup](docs/RELAY-DEVELOPMENT.md), [local model validation](docs/LOCAL-MODEL-VALIDATION.md), [Desktop setup](docs/DESKTOP-DEVELOPMENT.md) and [Core/CLI development](CONTRIBUTING.md#local-core-development).
+**Status** — Core and native macOS Desktop support durable concurrent chats, authenticated Relays and manual placement. Milestone 4 adds model-initiated reviewer delegation with scoped context, shared budgets, approval, reassignment and recovery. Real Qwen3 inference through a local TLS Relay validated both completed and skipped reviews. The two Windows RTX hosts still need their [remote smoke/integration checks](docs/REMOTE-SMOKE-CHECKLIST.md); private workloads remain blocked pending containment verification. See [reviewer setup](docs/REVIEWER-DELEGATION.md), [live review results](docs/REVIEWER-VALIDATION.md), [Relay setup](docs/RELAY-DEVELOPMENT.md) and [Desktop setup](docs/DESKTOP-DEVELOPMENT.md).
 
 [Product architecture](docs/PROPOSAL-charis-product-architecture.md) · [MVP implementation plan](docs/MVP-IMPLEMENTATION-PLAN.md) · [Long-term goals](goals.md)
 

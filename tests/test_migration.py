@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from charis.core import Core
-from charis.schema import migrate_to_v2, migrate_to_v3, migrate_to_v4
+from charis.schema import migrate_to_v2, migrate_to_v3, migrate_to_v4, migrate_to_v5
 from charis.store import Store, StoreError, MAX_OBJECTIVE_BYTES, RECOVERY_RESERVE_BYTES
 
 
@@ -159,4 +159,25 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
         with Store(self.state) as store:
             self.assertEqual(store.connection.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+
+    def legacy_v4(self):
+        path = self.legacy_v3()
+        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+            db.execute("PRAGMA foreign_keys=OFF"); db.execute("BEGIN IMMEDIATE")
+            migrate_to_v4(db); db.execute("COMMIT")
+        return path
+
+    def test_v4_review_migration_preserves_checkpoints_and_rolls_back_failure(self):
+        path = self.legacy_v4(); before = path.read_bytes()
+        def fail(db):
+            migrate_to_v5(db)
+            raise RuntimeError("v5 interrupted")
+        with patch("charis.store.migrate_to_v5", fail), self.assertRaises(RuntimeError):
+            with Store(self.state): pass
+        self.assertEqual(path.read_bytes(), before)
+        with Store(self.state) as store:
+            self.assertEqual(store.show(1)["checkpoint_event_id"], 2)
+            self.assertIsNone(store.task(1)["parent_task_id"])
+            self.assertEqual(Core(store).ask(1, "After migration")["state"], "waiting")
+            self.assertEqual(store.connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 from contextlib import closing

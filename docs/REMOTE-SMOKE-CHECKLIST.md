@@ -74,9 +74,54 @@ from answer quality. Do not put invitations, keys or private material in evidenc
 
 - [ ] Run every confinement probe in the MVP plan on both real inference processes
       and descendants. Pairing alone never permits private workloads.
-- [ ] After milestone 4 implements reviewer delegation, execute the full three-device
+- [ ] With milestone 4 reviewer delegation implemented locally, execute the full three-device
       scenario: parent/child visibility, interruption, reassignment, skipped review,
       cancellation, one accepted child result and exactly one parent continuation.
 - [ ] Save a dated report linked to the tested source commit and artifact hashes,
       distinguishing pass, fail and unverified results. Only then close the applicable
       remote milestone gates.
+
+## Milestone 4 reviewer delegation — added 8 December 2026
+
+Both Windows RTX hosts remain unavailable. None of the following items is closed
+by the real-model loopback run on the Mac. Use [reviewer setup](REVIEWER-DELEGATION.md)
+and rebuild the standalone Relay for **protocol 2** before testing.
+
+- [ ] Pair/update both Windows Relays and verify older protocol-1 Relays fail closed.
+      Record the new artifact hash, exact main/reviewer models and actual placements.
+- [ ] Select one main and one reviewer independently in Desktop. Give the main the
+      bundled cache patch. Verify the **model** proposes delegation, the child appears
+      under its parent, and one accepted review is cited by the final parent answer.
+- [ ] Capture synthetic reviewer inputs at the real endpoint. Confirm they contain
+      only the selected excerpt, criteria, role instructions and host IDs; no
+      parent-only marker, unrelated chat, full parent history or credentials.
+- [ ] Propose changed criteria. Inspect exact outgoing context and verify zero
+      reviewer inference until explicit approval. Reassign from another client and
+      confirm the stale displayed approval revision is rejected.
+- [ ] Keep Mac research running while the RTX desktop delegates to the RTX laptop.
+      Verify concurrency, reconnect Desktop during review, inspect the child's
+      transcript, and queue a follow-up that waits for parent synthesis.
+- [ ] Disconnect/sleep the reviewer laptop mid-request. Parent must stay blocked;
+      reconnect alone must not redispatch. Explicit retry must use a new attempt ID,
+      retain the spent call and original deadline, and accept only one result.
+      Returning the original disconnected attempt is not implemented in this release.
+- [ ] Reassign an interrupted/in-flight review to the other approved device. Verify
+      invalidation precedes the new grant, no new disclosure before approval, and a
+      replayed old result cannot produce a second answer or parent continuation.
+- [ ] Continue without review while the laptop is working. Verify terminal child
+      cancellation, final `review_status=skipped`, truthful parent wording and
+      uninterrupted research. Measure GPU cancellation separately from socket closure.
+- [ ] Cancel the parent during review, restart Core and both Relays, and inject a
+      late child result. Expect terminal cancellation, stable budgets and no dispatch.
+- [ ] Kill Core immediately before and after accepting a child result. Verify the
+      result/checkpoint and one continuation commit together; unspent continuation
+      requires explicit recovery after restart, with no duplicate parent response.
+- [ ] Exercise the reserved final-call boundary and absolute deadline on real engines.
+      Retry, reassignment and reconnect must not grant fresh calls/time. Confirm
+      output-cap/invalid-operation failures are visible and never treated as answers.
+- [ ] Test hostile instructions in the selected patch and reviewer result. No recursive
+      delegation, selected endpoint, tool, executable, permission or owner decision
+      may come from model output. Repeat free-form/private-input denials for both roles.
+- [ ] Grade the reviewer defect finding, regression test, parent citation and skipped
+      wording separately from protocol acceptance. Record sampling/output limits and
+      all failed attempts rather than reporting only a successful example.

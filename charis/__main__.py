@@ -45,7 +45,25 @@ def main(argv=None):
     inventory.add_argument("--refresh", action="store_true")
     commands.add_parser("fixtures", help="list bundled synthetic demo conversations")
     demo = commands.add_parser("new-demo", help="create a bundled demo chat for local inference")
-    demo.add_argument("fixture_id", choices=("storage", "review"))
+    demo.add_argument("fixture_id", choices=("storage", "review", "delegation"))
+    reviewer = commands.add_parser("configure-reviewer", help="pin reviewer and grant selected review material")
+    reviewer.add_argument("task_id", type=_task_id)
+    reviewer.add_argument("--provider", required=True)
+    reviewer.add_argument("--model", required=True)
+    reviewer.add_argument("--device", default="local")
+    reviewer.add_argument("--material-stdin", action="store_true", help="read JSON excerpt, criteria, main_instructions, reviewer_instructions for a regular scripted chat")
+    review = commands.add_parser("review", help="inspect reviewer, exact outgoing material and child progress/result")
+    review.add_argument("task_id", type=_task_id)
+    clear_reviewer = commands.add_parser("clear-reviewer", help="disable reviewer for future turns on an idle parent")
+    clear_reviewer.add_argument("task_id", type=_task_id)
+    decision = commands.add_parser("review-decision", help="approve, retry, reassign or skip the displayed review")
+    decision.add_argument("task_id", type=_task_id)
+    decision.add_argument("delegation_id")
+    decision.add_argument("decision", choices=("approve", "retry", "reassign", "skip"))
+    decision.add_argument("--revision", required=True, type=_task_id)
+    decision.add_argument("--provider")
+    decision.add_argument("--model")
+    decision.add_argument("--device")
     configure = commands.add_parser("configure", help="pin this chat to an approved model on this Mac")
     configure.add_argument("task_id", type=_task_id)
     configure.add_argument("--provider", required=True)
@@ -120,8 +138,17 @@ def main(argv=None):
             command_args["refresh"] = args.refresh
         if args.command == "new-demo":
             command_args["fixture_id"] = args.fixture_id
-        if args.command == "configure":
+        if args.command in ("configure", "configure-reviewer"):
             command_args.update(provider=args.provider, model=args.model, device=args.device)
+        if args.command == "configure-reviewer" and args.material_stdin:
+            from .wire import decode
+            raw = sys.stdin.buffer.read(65537)
+            if len(raw) > 65536: raise StoreError("Review material exceeds input limit")
+            command_args["material"] = decode(raw)
+        if args.command == "review-decision":
+            command_args.update(delegation_id=args.delegation_id, revision=args.revision, decision=args.decision)
+            for key in ("provider", "model", "device"):
+                if getattr(args, key) is not None: command_args[key] = getattr(args, key)
         if args.command == "demo-ask":
             command_args["question_index"] = args.question_index
         if args.command == "retry-queue":

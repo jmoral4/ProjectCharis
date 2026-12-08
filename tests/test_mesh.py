@@ -172,6 +172,25 @@ class MeshTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("PRIVATE_OTHER_CHAT_MARKER", json.dumps(self.fixture.requests))
         self.assertEqual(relay.db.execute("SELECT count(*) FROM attempts").fetchone()[0], 2)
 
+    async def test_reviewer_delegation_over_tls_preserves_scope_and_parent_budget(self):
+        directory, response, _ = await self.paired()
+        relay, _, provider = await self.start_relay(directory)
+        self.fixture.mode = "structured_review"
+        parent = self.service.dispatch("new_demo", {"fixture_id": "delegation"})
+        self.service.dispatch("configure_reviewer", dict(task_id=parent, provider=provider, model="fixture-small", device=response["device"]))
+        self.service.dispatch("run", {"task_id": parent})
+        await until(lambda: self.service.core.status(parent)["state"] == "waiting")
+        review = self.service.core.review_parent(parent)
+        self.assertEqual(review["state"], "completed")
+        self.assertEqual(self.service.core.status(parent)["remaining_calls"], 9)
+        request = self.service.core.show(review["child_task_id"])["requests"][0]
+        self.assertEqual(request["device"], response["device"])
+        posts = [body for method, _, body in self.fixture.requests if method == "POST"]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["response_format"], {"type": "json_object"})
+        self.assertNotIn("CHARIS_PARENT_ONLY", json.dumps(posts))
+        self.assertEqual(json.loads(posts[0]["messages"][-1]["content"])["work"]["role"], "reviewer")
+
     async def test_revocation_invalidates_running_and_queued_work_before_disconnect(self):
         directory, response, _ = await self.paired()
         relay, _, _ = await self.start_relay(directory)

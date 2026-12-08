@@ -49,7 +49,7 @@ class RestartTests(unittest.TestCase):
         with closing(sqlite3.connect(self.state / "charis.sqlite3")) as db:
             for table in ("tasks", "events", "audit"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 1)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             self.assertNotIn(objective, str(db.execute("SELECT * FROM audit").fetchall()))
 
     def test_failure_before_commit_rolls_back_all_three_records(self):

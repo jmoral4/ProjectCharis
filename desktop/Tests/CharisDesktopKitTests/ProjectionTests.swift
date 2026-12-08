@@ -16,7 +16,9 @@ private actor DraftTransport: CoreTransport {
     private var acknowledgement: CheckedContinuation<Void, Never>?
     private var observer: CheckedContinuation<Void, Never>?
     private var placement: [String: JSONValue] = [:]
+    private var decision: [String: JSONValue] = [:]
     func configuredPlacement() -> [String: JSONValue] { placement }
+    func reviewDecision() -> [String: JSONValue] { decision }
     init(_ identity: String, delayedCommand: String? = nil) {
         self.identity = identity; self.delayedCommand = delayedCommand
     }
@@ -31,6 +33,7 @@ private actor DraftTransport: CoreTransport {
         }
         switch command {
         case "configure": placement = args; return .object([:])
+        case "review_decision": decision = args; return .object([:])
         case "ping": return .object(["store_id": .string(identity)])
         case "status", "inventory": return .array([])
         case "new": return .int(2)
@@ -123,7 +126,19 @@ struct ProjectionChecks {
         try reconnectAndFinal(); try invalidHistory(); try inertTextAndCancel(); try draftsStayScoped()
         try await draftsStayScopedAcrossStores(); try await acknowledgementsPreserveEdits()
         try await remotePlacement()
-        print("7 native checks passed")
+        try await approvalBindsDisplayedRevision()
+        print("8 native checks passed")
+    }
+    @MainActor static func approvalBindsDisplayedRevision() async throws {
+        let transport = DraftTransport("review")
+        let store = ChatStore(stateDirectory: "/fixture", client: transport)
+        store.selectedId = 1
+        let shown: JSONValue = .object(["id": .string("review-id"), "revision": .int(1)])
+        store.details[1] = .object(["review": .object(["delegation": .object(["id": .string("review-id"), "revision": .int(2)])])])
+        await store.reviewDecision("approve", proposal: shown)
+        let decision = await transport.reviewDecision()
+        try expect(decision["revision"]?.integer == 1 && decision["delegation_id"]?.string == "review-id",
+                   "Approval silently authorized a proposal newer than the displayed context")
     }
     @MainActor static func remotePlacement() async throws {
         let transport = DraftTransport("placement")

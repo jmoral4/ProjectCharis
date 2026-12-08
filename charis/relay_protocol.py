@@ -1,10 +1,10 @@
-"""Relay protocol 1: no filesystem, owner commands, URLs or executable fields."""
+"""Relay protocol 2: bounded review envelopes, no owner commands or tools."""
 import asyncio
 import re
 import struct
 from .wire import ProtocolError, encode, decode, frame
 
-VERSION = 1
+VERSION = 2
 MAX_FRAME = 512 * 1024  # Escaped 64 KiB inference envelope plus transport metadata.
 HEARTBEAT_SECONDS = 5
 STALE_SECONDS = 20
@@ -50,7 +50,7 @@ def validate(value):
     if "context_tokens" in value and value["context_tokens"] is not None:
         if type(value["context_tokens"]) is not int or not 0 < value["context_tokens"] <= 2**31:
             raise ProtocolError("Invalid context limit")
-    if "reason" in value and value["reason"] not in ("busy", "model_unavailable", "provider_failed", "uncertain", "cancelled"):
+    if "reason" in value and value["reason"] not in ("busy", "model_unavailable", "provider_failed", "output_limit", "uncertain", "cancelled"):
         raise ProtocolError("Invalid Relay outcome")
     return value
 

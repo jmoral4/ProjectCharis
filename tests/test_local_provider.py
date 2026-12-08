@@ -8,7 +8,7 @@ import time
 import unittest
 
 from charis.local_provider import LocalProvider
-from charis.provider import ProviderError, validate_answer
+from charis.provider import ProviderError, OutputLimitExceeded, validate_answer
 from charis.providers import ProviderRegistry
 from charis.service import CoreService
 from charis.store import Store, StoreError
@@ -50,6 +50,13 @@ class FixtureServer:
                     fixture.release_silent.wait(5)
                     return
                 chunks = ["Synthetic ", "local answer."]
+                if fixture.mode == "structured_review":
+                    from charis.provider import ScriptedProvider
+                    request = body["messages"][-1]["content"].encode()
+                    operation = json.loads(ScriptedProvider().complete(request))
+                    operation.pop("v"); operation.pop("request_id")
+                    encoded = json.dumps(operation)
+                    chunks = [encoded[:len(encoded)//2], encoded[len(encoded)//2:]]
                 if fixture.mode == "slow": chunks = ["x"] * 100
                 try:
                     if fixture.mode.startswith("reasoning"):
@@ -131,6 +138,21 @@ class LocalAdapterTests(unittest.TestCase):
                 self.server.mode = mode
                 with self.assertRaises(ProviderError):
                     self.adapter.complete(self.payload, model="fixture-small", cancel=threading.Event(), on_chunk=lambda _: None)
+    def test_structured_operation_is_buffered_and_host_binds_request_identity(self):
+        self.server.mode = "structured_review"
+        request = json.loads(self.payload)
+        request["work"] = {"role": "main", "can_delegate": True, "criteria": "Inspect the patch",
+                           "excerpt": {"ref": "excerpt-1", "text": "synthetic patch"}}
+        chunks = []
+        raw = self.adapter.complete(json.dumps(request).encode(), model="fixture-small", cancel=threading.Event(), on_chunk=chunks.append)
+        parsed = validate_answer(raw, "r1", {"excerpt-1"}, allow_delegate=True)
+        self.assertEqual(parsed["op"], "delegate")
+        self.assertEqual(chunks, [])
+        self.assertEqual(self.server.requests[-1][2]["response_format"], {"type": "json_object"})
+        self.assertEqual(self.server.requests[-1][2]["max_tokens"], 4096)
+        self.server.mode = "capped"
+        with self.assertRaises(OutputLimitExceeded):
+            self.adapter.complete(json.dumps(request).encode(), model="fixture-small", cancel=threading.Event(), on_chunk=lambda _: None)
     def test_only_explicit_loopback_urls_and_safe_credentials(self):
         for endpoint in ("http://localhost:8000/v1", "http://192.0.2.1:8000/v1", "http://127.0.0.1:8000/v1?next=x", "http://user@127.0.0.1:8000/v1", "file:///tmp/v1"):
             with self.subTest(endpoint=endpoint), self.assertRaises(ValueError): LocalProvider(endpoint)

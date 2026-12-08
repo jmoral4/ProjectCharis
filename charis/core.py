@@ -11,6 +11,7 @@ import uuid
 from .provider import (InvalidReply, MAX_EXCERPT_BYTES, SCRIPT_SCENARIOS,
                        ScriptedProvider, encode_request, validate_answer)
 from .store import StoreError, validate_objective
+from .reviews import ReviewFlow
 
 
 TURN_CALLS = 12
@@ -18,7 +19,7 @@ TURN_SECONDS = 300
 CALL_SECONDS = 90
 
 
-class Core:
+class Core(ReviewFlow):
     def __init__(self, store, *, provider=None, clock=time.time, fault=None):
         self.store = store
         self.db = store.connection
@@ -39,7 +40,8 @@ class Core:
             self.store.task(task_id)
         rows = self.db.execute(
             """SELECT t.id, t.session_id, t.state, t.revision, t.active_turn_id,
-                      t.checkpoint_event_id, u.remaining_calls, u.deadline,
+                      t.checkpoint_event_id, t.parent_task_id, t.parent_turn_id,
+                      coalesce((SELECT remaining_calls FROM turns WHERE id=t.parent_turn_id),u.remaining_calls) AS remaining_calls, u.deadline,
                       u.active_request_id, s.history_cursor, s.provider, s.model, s.device, s.title, s.mode,
                       (SELECT count(*) FROM queue_items q WHERE q.task_id=t.id AND q.state='pending') AS queued_count
                FROM tasks t JOIN sessions s ON s.id = t.session_id
@@ -58,12 +60,12 @@ class Core:
         session = dict(self.db.execute("SELECT * FROM sessions WHERE id=?", (task["session_id"],)).fetchone())
         queue = [dict(row) for row in self.db.execute(
             "SELECT * FROM queue_items WHERE task_id=? AND state IN ('pending','interrupted','failed') ORDER BY id DESC LIMIT 32", (task_id,))]
-        return {"task": task, "session": session, "queue": queue}
+        return {"task": task, "session": session, "queue": queue, "review": self.reviews(task_id)}
 
     def configure(self, task_id, provider, model, device):
         with self.store._transaction():
             task = self.store.task(task_id)
-            if task["state"] in ("running", "cancelled") or self.db.execute(
+            if task["parent_task_id"] or task["state"] in ("running", "blocked", "completed", "cancelled") or self.db.execute(
                     "SELECT 1 FROM queue_items WHERE task_id=? AND state='pending'", (task_id,)).fetchone():
                 raise StoreError("Change placement only when this chat has no active or queued work.")
             self.db.execute("UPDATE sessions SET provider=?, model=?, device=? WHERE id=?",
@@ -78,13 +80,15 @@ class Core:
             self.store.check_capacity()
             chat = self.chat(task_id)
             task, session = chat["task"], chat["session"]
+            if task["parent_task_id"]:
+                raise StoreError("Use review decisions on the parent, not independent child turns")
             pending = self.db.execute("SELECT * FROM queue_items WHERE task_id=? AND state='pending' ORDER BY id", (task_id,)).fetchall()
             # One recovery command may accompany a full follow-up queue.
             if len(pending) >= 16 and command != "resume":
                 raise StoreError("This chat's queue is full.")
             allowed = ((command == "run" and task["state"] == "ready" and not any(q["command"] in ("run", "resume") for q in pending))
                        or (command == "resume" and task["state"] == "paused" and not any(q["command"] == "resume" for q in pending))
-                       or (command == "ask" and (task["state"] in ("running", "waiting")
+                       or (command == "ask" and (task["state"] in ("running", "waiting", "blocked")
                            or task["state"] == "ready" and any(q["command"] == "run" for q in pending))))
             if not allowed:
                 raise StoreError("This command is not valid for the chat's current state.")
@@ -117,6 +121,7 @@ class Core:
             if row["state"] == "pending":
                 self.db.execute("UPDATE queue_items SET state='failed', reason=? WHERE id=?", (reason, queue_id))
                 self.store.event(row["task_id"], "queue_failed", {"queue_id": queue_id, "reason": reason}, outcome="denied", reason=reason)
+                self.review_failed(row["task_id"])
 
     def request_status(self, request_id):
         request = self._request(request_id)
@@ -163,6 +168,7 @@ class Core:
                 self.db.execute("UPDATE tasks SET state = 'paused', revision = revision + 1 WHERE id = ?", (task["id"],))
                 self.store.event(task["id"], "recovered", {"reason": "interrupted"},
                                  turn_id=task["active_turn_id"], operation="recover", reason="interrupted")
+            self.recover_reviews()
 
     def run(self, task_id, *, script="answer"):
         return self._execute(task_id, "run", script=script)
@@ -196,7 +202,12 @@ class Core:
         with self.store._transaction():
             self.store.check_capacity()
             task = self.store.task(task_id)
+            if task["parent_task_id"] and (queue_id is None or new_turn or command == "ask"):
+                raise StoreError("Reviewer work requires its parent-authorized queue and budget")
             session = self.db.execute("SELECT * FROM sessions WHERE id=?", (task["session_id"],)).fetchone()
+            automated = task["parent_task_id"] is not None or (queue_id is not None and self.db.execute(
+                "SELECT 1 FROM delegations WHERE continuation_queue_id=?", (queue_id,)).fetchone() is not None)
+            command_origin = "core" if automated else "owner"
             required = {"run": "ready", "ask": "waiting", "resume": "paused"}[command]
             if task["state"] != required:
                 raise StoreError(f"{command} requires an assignment in state {required}.")
@@ -221,19 +232,19 @@ class Core:
                     (task_id, number, question, TURN_CALLS, now + TURN_SECONDS),
                 ).lastrowid
                 turn = dict(self.db.execute("SELECT * FROM turns WHERE id = ?", (turn_id,)).fetchone())
-                self.store.event(task_id, "turn_started", {"input": question, "queue_id": queue_id}, origin="owner",
+                self.store.event(task_id, "turn_started", {"input": question, "queue_id": queue_id}, origin=command_origin,
                                  turn_id=turn_id, operation=command)
             else:
-                self.store.event(task_id, "resumed", {}, origin="owner", turn_id=turn["id"], operation="resume")
+                self.store.event(task_id, "resumed", {}, origin=command_origin, turn_id=turn["id"], operation="resume")
             request_id = uuid.uuid4().hex
             checkpoint = self._checkpoint(task)
+            payload_value = {"v": 1, "request_id": request_id, "objective": task["objective"], "input": question, "checkpoint": checkpoint}
+            extra_refs = self.review_work(task, turn, payload_value)
             try:
-                payload = encode_request({"v": 1, "request_id": request_id,
-                                          "objective": task["objective"], "input": question,
-                                          "checkpoint": checkpoint})
+                payload = encode_request(payload_value)
             except ValueError:
                 raise StoreError("Request exceeds the 64 KiB envelope limit; no work was dispatched.") from None
-            refs = [checkpoint["ref"]] if checkpoint else []
+            refs = ([payload_value["checkpoint"]["ref"]] if payload_value["checkpoint"] else []) + extra_refs
             revision = task["revision"] + 1
             self.db.execute(
                 """INSERT INTO requests
@@ -291,6 +302,11 @@ class Core:
     def _is_active(self, request):
         task = self.store.task(request["task_id"])
         turn = self.db.execute("SELECT * FROM turns WHERE id = ?", (request["turn_id"],)).fetchone()
+        child = self.review_child(request["task_id"])
+        if child:
+            parent = self.store.task(child["parent_task_id"])
+            if child["state"] != "running" or parent["state"] != "blocked" or parent["active_turn_id"] != child["parent_turn_id"]:
+                return False
         return (request["status"] == "in_flight" and task["state"] == "running"
                 and task["revision"] == request["revision"] and task["active_turn_id"] == request["turn_id"]
                 and turn["state"] == "running" and turn["active_request_id"] == request["id"])
@@ -301,6 +317,7 @@ class Core:
         self.db.execute("UPDATE tasks SET state = 'paused', revision = revision + 1 WHERE id = ?", (request["task_id"],))
         self.store.event(request["task_id"], "paused", {"reason": reason}, turn_id=request["turn_id"],
                          request_id=request["id"], operation="answer", outcome="denied", reason=reason)
+        self.review_failed(request["task_id"])
 
     def _fail(self, request_id, reason, status):
         with self.store._transaction():
@@ -312,7 +329,10 @@ class Core:
         """Commit one valid active result, or record a denial without its contents."""
         request = self._request(request_id)
         try:
-            answer = validate_answer(raw, request_id, set(json.loads(request["context_refs"])))
+            answer = validate_answer(raw, request_id, set(json.loads(request["context_refs"])), **self.review_validation(request))
+            delegation = self.review_parent(request["task_id"])
+            if delegation and delegation["state"] in ("completed", "skipped") and "review-" + delegation["id"] not in answer["refs"]:
+                raise InvalidReply()
         except InvalidReply:
             answer = None
         accepted = False
@@ -324,9 +344,15 @@ class Core:
                 self._pause(request, "deadline_exceeded", "timed_out")
             elif answer is None:
                 self._pause(request, "invalid_reply", "rejected")
+            elif answer["op"] == "delegate":
+                try:
+                    self.accept_delegation(request, answer)
+                    accepted = True
+                except InvalidReply:
+                    self._pause(request, "invalid_delegation", "rejected")
             else:
                 event_id = self.store.event(
-                    request["task_id"], "answered", {"text": answer["text"], "refs": answer["refs"]},
+                    request["task_id"], "answered", {"text": answer["text"], "refs": answer["refs"], **({"review_status": answer["review_status"]} if "review_status" in answer else {})},
                     origin="provider", turn_id=request["turn_id"], request_id=request_id,
                     operation="answer", reason="validated_answer",
                 )
@@ -336,6 +362,7 @@ class Core:
                     "UPDATE tasks SET state = 'waiting', revision = revision + 1, checkpoint_event_id = ? WHERE id = ?",
                     (event_id, request["task_id"]),
                 )
+                self.finish_review(request, event_id)
                 self.fault("before_result_commit")
                 accepted = True
         if accepted:
@@ -361,18 +388,28 @@ class Core:
         return True
 
     def cancel(self, task_id):
+        child = self.review_child(task_id)
+        if child and child["state"] not in ("completed", "skipped", "cancelled"):
+            self.review_action(child["parent_task_id"], child["id"], child["revision"], "skip")
+            return self.status(task_id)
         with self.store._transaction():
-            task = self.store.task(task_id)
-            if task["state"] != "cancelled":
-                self.db.execute("UPDATE queue_items SET state='cancelled', reason='cancelled' WHERE task_id=? AND state='pending'", (task_id,))
-                self.db.execute(
-                    "UPDATE requests SET status = 'invalidated', outcome = 'cancelled' WHERE task_id = ? AND status = 'in_flight'",
-                    (task_id,),
-                )
-                self.db.execute(
-                    "UPDATE turns SET state = 'cancelled', active_request_id = NULL WHERE task_id = ? AND state IN ('running','paused')",
-                    (task_id,),
-                )
-                self.db.execute("UPDATE tasks SET state = 'cancelled', revision = revision + 1 WHERE id = ?", (task_id,))
-                self.store.event(task_id, "cancelled", {}, origin="owner", turn_id=task["active_turn_id"], operation="cancel")
+            for delegation in self.db.execute("SELECT * FROM delegations WHERE parent_task_id=? AND state IN ('approval','queued','running','interrupted')", (task_id,)).fetchall():
+                self._cancel_task(delegation["child_task_id"])
+                self.db.execute("UPDATE delegations SET state='cancelled' WHERE id=?", (delegation["id"],))
+            self._cancel_task(task_id)
         return self.status(task_id)
+
+    def _cancel_task(self, task_id, *, origin="owner", reason="owner_command"):
+        task = self.store.task(task_id)
+        if task["state"] not in ("cancelled", "completed"):
+            self.db.execute("UPDATE queue_items SET state='cancelled', reason='cancelled' WHERE task_id=? AND state='pending'", (task_id,))
+            self.db.execute(
+                "UPDATE requests SET status = 'invalidated', outcome = 'cancelled' WHERE task_id = ? AND status = 'in_flight'",
+                (task_id,),
+            )
+            self.db.execute(
+                "UPDATE turns SET state = 'cancelled', active_request_id = NULL WHERE task_id = ? AND state IN ('running','paused','blocked')",
+                (task_id,),
+            )
+            self.db.execute("UPDATE tasks SET state = 'cancelled', revision = revision + 1 WHERE id = ?", (task_id,))
+            self.store.event(task_id, "cancelled", {}, origin=origin, turn_id=task["active_turn_id"], operation="cancel", reason=reason)
