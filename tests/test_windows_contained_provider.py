@@ -25,6 +25,15 @@ PAYLOAD = {"v": 1, "request_id": RID, "objective": "synthetic-test-marker",
 
 
 class PipeTests(unittest.TestCase):
+    def test_one_cpu_backend_is_pinned_and_no_other_plugin_is_staged(self):
+        build = Path("build")
+        files = cpu.source_files(build, Path("weights"))
+        expected = "ggml-cpu-haswell.dll" if cpu.AVX2 else "ggml-cpu-x64.dll"
+        self.assertEqual([name for name in files if name.startswith("ggml-cpu-")], [expected])
+        self.assertEqual(files[expected], build / "cpu" / expected)
+        self.assertIn(expected, cpu.POLICY["backend"])
+        self.assertEqual(set(files) | {"policy"}, set(cpu.RUNTIME_FILES))
+
     def test_prepare_and_launch_recheck_the_same_pin_and_environment(self):
         with patch.object(cpu.Contained, "metadata", return_value=()):
             adapter = cpu.Contained(Path("fixture"), cpu.PREFIX + PIN)
@@ -116,7 +125,7 @@ sys.stdout.buffer.write(bytes([172]))
             adapter.runtime = Path(tmp)
             for name in cpu.RUNTIME_FILES:
                 (adapter.runtime / name).touch()
-            files = {"model.gguf": cpu.WEIGHTS, "engine.exe": "initial"}
+            files = {"model.gguf": cpu.WEIGHTS, "engine.exe": "initial", cpu.CPU_BACKEND: "pinned"}
             with patch.object(cpu, "os_build", return_value="a") as os_build, \
                     patch.object(cpu, "environment", return_value={"TEMP": "x"}) as env, \
                     patch.object(cpu, "hash_files", return_value=files):
@@ -128,7 +137,7 @@ sys.stdout.buffer.write(bytes([172]))
                 with self.assertRaisesRegex(ProviderError, "inventory"), adapter.verified(None):
                     self.fail("unexpected staged entry accepted")
                 unexpected.unlink()
-                for obj, key in ((files, "engine.exe"), (files, "model.gguf"),
+                for obj, key in ((files, "engine.exe"), (files, "model.gguf"), (files, cpu.CPU_BACKEND),
                                  (cpu.POLICY, "context"), (env.return_value, "TEMP")):
                     with patch.dict(obj, {key: "changed"}), self.assertRaises(ProviderError):
                         with adapter.verified(None):

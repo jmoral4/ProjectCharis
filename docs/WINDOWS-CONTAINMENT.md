@@ -130,9 +130,13 @@ interpreter and Core. Inventory checks metadata. Relay holds all staged
 files open without write/delete sharing for the managed session, including
 the wait between verification and delivery. It rehashes them before returning
 the protocol 5 receipt and again before launch. The launcher uses the same
-environment snapshot whose hash passed that final check. The engine
-loads fixed baseline CPU libraries by absolute filename with System32-only
-dependency resolution. It does not enumerate plugins. Changing
+environment snapshot whose hash passed that final check. Windows hosts reporting
+`PF_AVX2_INSTRUCTIONS_AVAILABLE` use the archive's `ggml-cpu-haswell.dll`.
+Other hosts use `ggml-cpu-x64.dll`. The policy and manifest bind exactly
+one of these files. The engine checks the same feature, requires a positive
+backend score for the AVX2 variant and loads fixed libraries by absolute
+filename with System32-only dependency resolution. It does not enumerate
+plugins or retry with a different backend. Changing
 the bound runtime requires fresh validation and pairing. No model-selected
 path, switch, HTTP fallback or automatic download exists.
 
