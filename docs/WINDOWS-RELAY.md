@@ -1,9 +1,11 @@
-# Windows RTX Relay
+# Windows Relay
 
 Keep Core on the Mac. Run the Windows commands from the repository root in
 PowerShell with Python 3.11 or newer, SQLite 3.37 or newer and OpenSSL.
 The launcher can find Git for Windows OpenSSL without changing the system PATH.
-It starts no service and never loads a model or changes a firewall rule.
+The default HTTP path starts no model server and requires resident weights.
+The [opt-in CPU adapter](WINDOWS-CONTAINMENT.md#protocol-3-cpu-adapter)
+starts one confined worker per synthetic request. Neither changes firewall rules.
 
 ## Check the local machine
 
@@ -19,12 +21,12 @@ python scripts/windows-relay.py check --provider-only --port 11435 --model herme
 
 The check reads the loaded inventory at `/api/ps`. It rejects redirects,
 oversize responses and mismatched tags. Provider-only mode reports a null
-agent hash. It can run before the Mac's protocol 2 sources are available.
+agent hash. This check applies only to the HTTP path.
 
 ## Build and pair
 
-Use a checkout containing the Mac's Relay protocol 2 implementation
-(`0ba0238` or a compatible successor). Build and check the actual package.
+Upgrade both Core and Relay to protocol 3. Older protocol versions are rejected.
+Build and check the actual package.
 
 ```powershell
 python scripts/build-relay.py

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -20,6 +21,7 @@ from .provider import ProviderError, OutputLimitExceeded
 from .relay_files import check, lock, read_json, save_json
 from .relay_protocol import HEARTBEAT_SECONDS, message, read, send, validate
 from .wire import decode, ProtocolError
+from . import windows_contained as cpu
 
 
 async def connect(config, tls):
@@ -36,7 +38,10 @@ async def join(state, invitation, host, label, endpoint, model, vault=None):
     vault = vault or KeyVault()
     if (state / "relay.json").exists():
         raise StoreError("Relay is already paired; disconnect locally before pairing again")
-    LocalProvider(endpoint)  # Fixed loopback destination only.
+    if endpoint.startswith(cpu.PREFIX):
+        cpu.validate_endpoint(endpoint, model)
+    else:
+        LocalProvider(endpoint)  # Fixed loopback destination only.
     if (type(invitation) is not dict or set(invitation) != {"v", "token", "fingerprint", "expires_at", "port"}
             or type(invitation["v"]) is not int or invitation["v"] != 1
             or type(invitation["port"]) is not int or not 1 <= invitation["port"] <= 65535
@@ -74,7 +79,7 @@ async def join(state, invitation, host, label, endpoint, model, vault=None):
 
 
 class Relay:
-    def __init__(self, state, vault=None):
+    def __init__(self, state, vault=None, *, contained=None):
         self.state = state
         self.config = read_json(state / "relay.json")
         required = {"v", "host", "port", "core_fingerprint", "endpoint", "model", "device", "certificate", "ca", "fingerprint", "key"}
@@ -87,7 +92,16 @@ class Relay:
         validate(message("inventory", revision=1, model=self.config["model"], loaded=False, ready=False, context_tokens=None))
         validate(message("joined", device=self.config["device"], certificate=self.config["certificate"],
                          ca=self.config["ca"], fingerprint=self.config["core_fingerprint"]))
-        self.adapter = LocalProvider(self.config["endpoint"])
+        endpoint = self.config["endpoint"]
+        if isinstance(endpoint, str) and endpoint.startswith(cpu.PREFIX):
+            cpu.validate_endpoint(endpoint, self.config["model"])
+            if not isinstance(contained, cpu.Contained) or contained.endpoint != endpoint:
+                raise StoreError("Paired contained runtime required")
+            self.adapter = contained
+        elif contained is not None:
+            raise StoreError("Contained runtime requires a matching pairing")
+        else:
+            self.adapter = LocalProvider(endpoint)
         self.tls = context(self.config, vault)
         journal = state / ("attempts-" + self.config["device"] + ".sqlite3")
         if journal.exists(): check(journal)
@@ -105,6 +119,8 @@ class Relay:
         self.writer = None
 
     def inventory(self):
+        if isinstance(self.adapter, cpu.Contained):
+            return self.adapter.inventory()
         connection = self.adapter.connection(3)
         try:
             connection.request("GET", "/api/ps", headers=self.adapter.headers())
@@ -125,42 +141,51 @@ class Relay:
     async def heartbeat(self):
         revision = 0
         while True:
-            try: loaded, capacity = await asyncio.to_thread(self.inventory)
-            except (OSError, StoreError, ProviderError): loaded, capacity = False, None
+            try: ready, capacity = await asyncio.to_thread(self.inventory)
+            except (OSError, StoreError, ProviderError): ready, capacity = False, None
+            loaded = ready and not isinstance(self.adapter, cpu.Contained)
             revision += 1
             await send(self.writer, message("inventory", revision=revision, model=self.config["model"],
-                                           loaded=loaded, ready=loaded, context_tokens=capacity))
+                                           loaded=loaded, ready=ready, context_tokens=capacity))
             await send(self.writer, message("ping"))
             await asyncio.sleep(HEARTBEAT_SECONDS)
 
     async def execute(self, value):
         request_id = value["request_id"]
         sequence = 0
-        cancel = self.cancel = threading.Event()
+        cancel = self.cancel
         loop = asyncio.get_running_loop()
         def chunk(text):
             nonlocal sequence
+            if cancel.is_set():
+                raise ProviderError("Cancelled")
             sequence += 1
             asyncio.run_coroutine_threadsafe(send(self.writer, message("chunk", request_id=request_id,
                 sequence=sequence, text=text)), loop).result(timeout=4)
         worker = None
         try:
-            # Recheck loaded state immediately before dispatch; never intentionally load.
-            loaded, _ = await asyncio.to_thread(self.inventory)
-            if not loaded:
+            # HTTP requires a resident model. A managed CPU pairing opts into cold starts.
+            ready, _ = await asyncio.to_thread(self.inventory)
+            if cancel.is_set():
+                raise ProviderError("Cancelled")
+            if not ready:
                 await send(self.writer, message("error", request_id=request_id, reason="model_unavailable")); return
             await send(self.writer, message("ack", request_id=request_id))
             worker = asyncio.create_task(asyncio.to_thread(self.adapter.complete, value["payload"].encode(),
                 model=self.config["model"], cancel=cancel, on_chunk=chunk))
             raw = await asyncio.wait_for(asyncio.shield(worker), value["timeout"])
+            if cancel.is_set():
+                raise ProviderError("Cancelled")
             await send(self.writer, message("result", request_id=request_id, payload=raw.decode()))
         except (OSError, StoreError, ProviderError, ValueError, TimeoutError) as error:
-            try: await send(self.writer, message("error", request_id=request_id, reason="output_limit" if isinstance(error, OutputLimitExceeded) else "provider_failed"))
+            reason = "cancelled" if cancel.is_set() else (
+                "output_limit" if isinstance(error, OutputLimitExceeded) else "provider_failed")
+            try: await send(self.writer, message("error", request_id=request_id, reason=reason))
             except (OSError, TimeoutError): pass
         finally:
             cancel.set(); self.adapter.cancel(request_id)
             if worker:
-                # Keep capacity occupied until the HTTP worker actually exits.
+                # Keep capacity occupied until the provider worker actually exits.
                 await asyncio.gather(worker, return_exceptions=True)
             self.db.execute("UPDATE attempts SET state='finished_or_uncertain' WHERE id=?", (request_id,))
             self.cancel = None; self.request_id = None
@@ -198,6 +223,7 @@ class Relay:
                     raise StoreError("Relay deduplication journal is full; re-pair with a new identity")
                 self.db.execute("INSERT INTO attempts VALUES (?,'in_flight')", (request_id,))
                 self.request_id = request_id
+                self.cancel = threading.Event()
                 self.job = asyncio.create_task(self.execute(value))
         finally:
             if heartbeat:
@@ -222,6 +248,30 @@ class Relay:
             self.db.close()
 
 
+async def supervised(relay, stop_on_eof):
+    if not stop_on_eof:
+        return await relay.serve()
+    loop = asyncio.get_running_loop()
+    stopped = asyncio.Event()
+    def watch():
+        try:
+            os.read(sys.stdin.fileno(), 1)
+        finally:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(stopped.set)
+    threading.Thread(target=watch, daemon=True).start()
+    service = asyncio.create_task(relay.serve())
+    waiter = asyncio.create_task(stopped.wait())
+    try:
+        await asyncio.wait((service, waiter), return_when=asyncio.FIRST_COMPLETED)
+        if service.done():
+            await service
+    finally:
+        service.cancel()
+        waiter.cancel()
+        await asyncio.gather(service, waiter, return_exceptions=True)
+
+
 def main(argv=None):
     default = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "Library/Application Support"))) / "CharisRelay"
     parser = argparse.ArgumentParser(description=__doc__)
@@ -233,7 +283,10 @@ def main(argv=None):
     joining.add_argument("--endpoint", required=True)
     joining.add_argument("--model", required=True)
     commands.add_parser("status")
-    commands.add_parser("serve")
+    serving = commands.add_parser("serve")
+    serving.add_argument("--runtime", type=Path, help="Opt-in Windows CPU build directory")
+    serving.add_argument("--gguf", type=Path, help="Owner-selected local Mistral Nemo weights")
+    serving.add_argument("--stop-on-eof", action="store_true", help="Stop on a supervisor stdin byte or EOF")
     commands.add_parser("disconnect", help="remove local credential; revoke at Core separately")
     args = parser.parse_args(argv)
     try:
@@ -249,7 +302,16 @@ def main(argv=None):
                 if len(raw) > 65536: raise StoreError("Invitation exceeds limit")
                 result = asyncio.run(join(state, decode(raw), str(args.core), args.label, args.endpoint, args.model))
             elif args.command == "serve":
-                asyncio.run(Relay(state).serve()); return 0
+                if args.runtime or args.gguf:
+                    if not args.runtime or not args.gguf:
+                        raise StoreError("Contained runtime and weights required")
+                    config = read_json(state / "relay.json")
+                    cpu.validate_endpoint(config.get("endpoint"), config.get("model"))
+                    with cpu.managed(args.runtime, args.gguf, config["endpoint"]) as adapter:
+                        asyncio.run(supervised(Relay(state, contained=adapter), args.stop_on_eof))
+                else:
+                    asyncio.run(supervised(Relay(state), args.stop_on_eof))
+                return 0
             else:
                 config = read_json(state / "relay.json")
                 if args.command == "disconnect":
@@ -258,7 +320,8 @@ def main(argv=None):
                     result = {"state": "disconnected", "revoke_at_core": config["device"]}
             print(json.dumps(result, ensure_ascii=True))
             return 0
-    except (StoreError, OSError, ValueError, sqlite3.Error, asyncio.IncompleteReadError):
+    except (StoreError, ProviderError, subprocess.SubprocessError, OSError, ValueError,
+            sqlite3.Error, asyncio.IncompleteReadError):
         print("Relay operation failed; inspect configuration, approval, credentials and endpoint availability.", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

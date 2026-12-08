@@ -2,10 +2,12 @@
 
 [Recorded diagnostic](evidence/2026-12-08-windows-containment.json) · 8 December 2026
 
-**Synthetic only.** The production Windows Relay still uses the separately
-managed loopback provider. No private dispatch path consumes this report.
+**Synthetic only.** The default Windows Relay uses the separately managed
+loopback provider. No private dispatch path consumes this report.
 Pairing, successful inference, or copying the JSON cannot grant access.
-The experiment uses a fixed prompt and has no arbitrary prompt option.
+The original CLI experiment below uses a fixed prompt. The separate
+[protocol 3 CPU adapter](#protocol-3-cpu-adapter) accepts bounded synthetic
+tasks and reviewer requests from a paired Core.
 
 ## Reproduce on Windows x64
 
@@ -84,3 +86,82 @@ staged files or unsigned reports. Production integration still needs trusted
 per-dispatch verification of the actual runtime and policy, private IPC,
 owner disclosure approval, cancellation and late-result rejection in Relay,
 and fresh tests of that integrated path. Keep private eligibility false.
+
+## Protocol 3 CPU adapter
+
+[Adapter evidence](evidence/2026-12-08-windows-contained-adapter.json) covers
+the direct llama.cpp engine, including real generation and interruption.
+It supersedes the original CLI experiment for this opt-in path only.
+The HTTP provider retains its resident-model requirement. This adapter
+advertises `loaded=false` and `ready=true` for an available cold start.
+Neither flag grants authority to handle private data.
+
+Use the same b13077 CPU archive and Mistral Nemo layer described above.
+Build worker.exe as above. From the matching llama.cpp b13077 source,
+copy include/llama.h and ggml/include/{ggml,ggml-alloc,ggml-backend,
+ggml-cpu,ggml-opt,gguf}.h into relay/dist/containment. Use the x64 developer
+prompt and set GGUF, LAN_IP and LAN_PORT as above.
+
+```bat
+cl /nologo /std:c++17 /W3 /O2 /MT /EHsc /Irelay\dist\containment windows\engine.cpp /Fo:relay\dist\containment\engine.obj /Fe:relay\dist\containment\engine.exe
+python scripts\validate-windows-containment.py --adapter --model "%GGUF%" --lan-ip "%LAN_IP%" --lan-port "%LAN_PORT%" --report relay\dist\containment\adapter.json
+python scripts\build-relay.py
+```
+
+Review the new report and require a zero validator exit. Use its printed
+`windows-contained:<launch_sha256>` as the local pairing endpoint.
+Use a fresh owner-only state directory, trusted matching Core and a private
+invitation via stdin as in [Windows pairing](WINDOWS-RELAY.md). Supply
+the verified Core IP, endpoint and paths locally. In PowerShell, for example,
+
+```powershell
+Get-Content -Raw -LiteralPath $invitePath | python scripts/windows-relay.py --state-dir $state join --core $coreIp --label WinCPU --endpoint $endpoint --model mistral-nemo:contained-cpu
+python scripts/windows-relay.py --state-dir $state serve --runtime relay/dist/containment --gguf $gguf
+```
+
+Independently compare fingerprints, approve at Core, and use bundled synthetic
+tasks only. Stop with Ctrl+C. Supervisors may use `--stop-on-eof` and close the
+dedicated stdin pipe for graceful teardown. Revoke at Core and disconnect
+locally when retiring the pairing. An ungraceful Relay exit can leave a
+disposable profile and staged model copy. The native launcher loses its
+control pipe on Relay death, and launcher death closes the one-process job.
+
+At startup the adapter creates a fresh AppContainer and stages the model,
+native binaries, policy and CPU libraries. The paired digest covers these,
+the adapter source, OS build and revision, and a hash of the six selected
+environment values. It excludes system DLL bytes, the surrounding Python
+interpreter and Core. Inventory checks metadata. Each request rehashes
+staged files with write/delete sharing denied through inference. Changing
+the bound runtime requires fresh validation and pairing. No model-selected
+path, switch, HTTP fallback or automatic download exists.
+
+Engine input is a little-endian 32-bit length and up to 64 KiB of UTF-8 on
+a private pipe. The context is 8192 tokens with 512 reserved for generation.
+Only explicit end-of-generation produces success. Error 7 signals truncation.
+Relay drains and discards diagnostics, checks the 64 KiB output envelope and
+streams only ordinary text. Structured reviewer requests must return a single
+answer with the original excerpt reference. Parent delegation and synthesis
+are left to Core's main provider. A cancelled request cannot commit its
+partial text. The local journal stores only attempt IDs and states.
+
+This local pairing pin is an operator choice. The digest is unsigned and
+does not attest the host to Core. The current protocol has no per-dispatch
+private disclosure grant or remote attestation. Keep private use disabled.
+
+### Disposable loopback validation
+
+After building the archive, run the Windows smoke script with the locally
+validated endpoint. This uses a real TLS Mesh and packaged Relay with an
+in-memory test scheduler. It needs no Mac host or externally shared invite.
+
+```powershell
+python scripts/smoke-windows-relay.py --contained $endpoint --model mistral-nemo:contained-cpu --gguf $gguf
+```
+
+The Windows run rejected a mismatched certificate pin, paired with the
+correct one, reported 8192 tokens with cold-start readiness and returned
+the exact synthetic answer 42 with matching streamed text. The peer
+cancelled a second request during generation. After reconnect, the worker
+returned a structured review with its exact excerpt reference and zero
+provisional JSON chunks. Revocation and credential removal passed.
+This tests the review contract, without scoring the review's substance.
