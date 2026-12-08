@@ -106,8 +106,9 @@ and 60 checks with one and eight skips. The Windows operator repeated
 native inference, cancellation and launcher-death tests with the new
 binding. The rebuilt Windows loopback package passed wrong-pin rejection,
 one-use approval, answer and stream matching, in-flight cancellation,
-fresh reconnection, reviewer isolation and revocation. The ten isolation
-controls remain unverified. No new Mac–Windows
+fresh reconnection, reviewer isolation and revocation. That run predated
+the [ten Windows launcher checks](WINDOWS-CONTAINMENT.md#windows-denial-results-on-8-december-2026).
+No new Mac–Windows
 LAN test was run on this revision.
 
 Review follow-ups change Core only and leave the runtime pin intact. Core
@@ -213,7 +214,7 @@ the native checks and outstanding isolation limits.
 
 The [Windows report](evidence/2026-12-08-containment/windows-protocol5.json)
 records the matching runtime, package digest and three passing lifecycle
-checks. Ten isolation checks remain unverified. Windows confirmed seven
+checks. That report left ten isolation checks unverified. Windows confirmed seven
 unique terminal journal entries and no active attempt. Both hosts removed
 their disposable state and pairing material. Windows verified credential,
 profile, worker and staged runtime cleanup.
