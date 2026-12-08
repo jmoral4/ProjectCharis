@@ -106,6 +106,18 @@ fresh reconnection, reviewer isolation and revocation. The ten isolation
 controls remain unverified. No new Mac–Windows
 LAN test was run on this revision.
 
+Review follow-ups change Core only and leave the runtime pin intact. Core
+now audits every unused approval it invalidates, as `invalidated_unused`
+when an attempt ends or `core_restarted` during recovery. Approval reports a
+cancelled, disconnected or failed attempt as inactive instead of approved.
+Any SQLite error during a request, from any provider, stops Core instead of
+failing only that request. Recovery then pauses all running work, because
+shared storage integrity is uncertain (RES-001, RES-002). Each managed attempt
+hashes the full runtime, including weights, at the receipt and again at
+launch. Slow storage that exceeds the 45-second receipt bound fails the
+attempt before delivery. An AVX2 host whose Haswell backend scores zero
+exits with code 3 and cannot run the managed runtime. There is no fallback.
+
 ## Verification on 8 December 2026
 
 The integration candidate is `eafb9798c44801d6de203d62a1a99b202a4cd377f2fd9ae8ec460f77585f22e1`,

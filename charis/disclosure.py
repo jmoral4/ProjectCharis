@@ -61,8 +61,12 @@ class Disclosures:
 
     def approve(self, request_id, scope):
         item, event = self.pending.get(request_id, (None, None))
-        if not item or event.is_set() or scope != item["scope"]:
-            raise StoreError("Unknown, changed or already approved disclosure")
+        if not item or not hmac.compare_digest(scope, item["scope"]):
+            raise StoreError("Unknown or changed disclosure")
+        if event.is_set():
+            # Cancellation, disconnect and Relay errors also set the event.
+            approved = self.db.execute("SELECT 1 FROM disclosures WHERE request_id=?", (request_id,)).fetchone()
+            raise StoreError("Disclosure already approved" if approved else "Inactive disclosure")
         peer = self.mesh.peers.get(item["device"])
         request = self.core._request(request_id)
         if not peer or peer.pending != request_id or self.core.clock() >= item["deadline"] or not self.core._is_active(request):
@@ -95,5 +99,8 @@ class Disclosures:
         pending = self.pending.pop(request_id, None)
         if pending and pending[1].is_set() and self.db.execute(
                 "SELECT 1 FROM disclosures WHERE request_id=? AND state='approved'", (request_id,)).fetchone():
-            self.db.execute("UPDATE disclosures SET state='invalidated' WHERE request_id=? AND state='approved'",
-                            (request_id,))
+            with self.core.store._transaction():
+                self.db.execute("UPDATE disclosures SET state='invalidated' WHERE request_id=? AND state='approved'",
+                                (request_id,))
+                self.core.store.audit(pending[0]["task_id"], "disclosure", "denied", "invalidated_unused",
+                                      request_id=request_id)

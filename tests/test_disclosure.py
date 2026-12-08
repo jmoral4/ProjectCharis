@@ -91,6 +91,11 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         await test_mesh.until(lambda: rid in self.grants.pending)
         return task, rid, self.grants.preview(rid)
 
+    def audit(self, rid):
+        return [tuple(row) for row in self.service.core.db.execute(
+            "SELECT outcome, reason_code FROM audit WHERE request_id=? AND operation='disclosure' ORDER BY id",
+            (rid,))]
+
     @requires_owner_socket
     async def test_disposable_runner_over_owner_socket_and_tls(self):
         import runpy
@@ -154,12 +159,13 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
             self.grants.approve(rid, "0" * 64)
         self.assertFalse(self.frames)
         self.grants.approve(rid, preview["scope"])
-        with self.assertRaises(StoreError):
+        with self.assertRaisesRegex(StoreError, "already approved"):
             self.grants.approve(rid, preview["scope"])
         await test_mesh.until(lambda: rid not in self.service.jobs)
         self.assertEqual(self.adapter.received, [(preview["payload"].encode(), DIGEST)])
         self.assertEqual(len(self.frames), 1)
         self.assertEqual(self.grants.preview(rid)["state"], "consumed")
+        self.assertEqual(self.audit(rid), [("accepted", "owner_approved"), ("accepted", "consumed_before_write")])
         self.assertEqual(self.service.core.status(task)["state"], "waiting")
         with self.assertRaises(StoreError):
             self.grants.approve(rid, preview["scope"])
@@ -186,6 +192,7 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         await test_mesh.until(lambda: rid not in self.service.jobs)
         self.assertTrue(self.adapter.checked.is_set())
         self.assertEqual(self.grants.preview(rid)["state"], "invalidated")
+        self.assertEqual(self.audit(rid), [("accepted", "owner_approved"), ("denied", "invalidated_unused")])
         self.assertEqual(self.service.core.status(task)["state"], "paused")
         self.assertFalse(self.frames)
 
@@ -195,6 +202,7 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         Core(self.store)
         await test_mesh.until(lambda: rid not in self.service.jobs)
         self.assertEqual(self.grants.preview(rid)["state"], "invalidated")
+        self.assertEqual(self.audit(rid), [("accepted", "owner_approved"), ("denied", "core_restarted")])
         self.assertFalse(self.frames)
 
     async def test_expiry_during_verification(self):
@@ -284,12 +292,13 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         task, rid, item = await self.start()
         peer = self.service.mesh.peers[self.device]
         self.dispatch("cancel", {"task_id": task})
-        with self.assertRaises(StoreError):
+        with self.assertRaisesRegex(StoreError, "Inactive disclosure"):
             self.grants.approve(rid, item["scope"])
         await test_mesh.until(lambda: rid not in self.service.jobs)
         self.assertIs(peer, self.service.mesh.peers[self.device])
         self.assertFalse(self.frames)
         self.assertFalse(self.adapter.checked.is_set())
+        self.assertEqual(self.audit(rid), [])
 
     async def test_missing_or_wrong_pin_preserves_peer_and_budget(self):
         task = self.dispatch("new_demo", {"fixture_id": "containment"})
