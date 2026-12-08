@@ -13,6 +13,7 @@ from charis.relay import Relay
 from charis.relay_protocol import message, validate
 from charis.service import validate_command
 from tests import test_mesh
+from tests.service_helpers import requires_owner_socket
 
 DIGEST = "a" * 64
 
@@ -39,6 +40,10 @@ class Adapter(cpu.Contained):
     def complete_bound(self, payload, *, expected, **kwargs):
         self.received.append((payload, expected))
         request = json.loads(payload)
+        if request["input"].startswith("Synthetic exercise. Count"):
+            kwargs["on_chunk"]("1")
+            kwargs["cancel"].wait(5)
+            raise ProviderError("Interrupted")
         raw = b"42"
         if "work" in request:
             raw = json.dumps({"op": "answer", "text": "Missing expiry check",
@@ -85,6 +90,33 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
         rid = self.dispatch("run", {"task_id": task})["request_id"]
         await test_mesh.until(lambda: rid in self.grants.pending)
         return task, rid, self.grants.preview(rid)
+
+    @requires_owner_socket
+    async def test_disposable_runner_over_owner_socket_and_tls(self):
+        import runpy
+        from pathlib import Path
+        exercise = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                      "scripts/validate-contained-remote.py"))["exercise"]
+
+        async def reconnect():
+            await asyncio.gather(self.tasks[0], return_exceptions=True)
+            await test_mesh.until(lambda: self.device not in self.service.mesh.device_slots)
+            await self.relay.session()
+
+        self.tasks.append(asyncio.create_task(reconnect()))
+        service = asyncio.create_task(self.service.run())
+        report = {"checks": {}}
+        try:
+            await test_mesh.until(self.service.path.exists)
+            await asyncio.to_thread(exercise, self.state, self.device, cpu.MODEL, report,
+                                    fingerprint=self.pin["fingerprint"], runtime=DIGEST)
+            self.assertEqual(len(self.frames), 6)
+            self.assertEqual(report["checks"]["revoke_during_generation"], "pass")
+            self.assertEqual(report["checks"]["real_reviewer_scripted_parent"], "pass")
+            self.assertNotIn("CHARIS_PARENT_ONLY", json.dumps(self.frames))
+        finally:
+            self.service.stop.set()
+            await service
 
     async def test_exact_one_shot_delivery_and_replay(self):
         task, rid, preview = await self.start()
