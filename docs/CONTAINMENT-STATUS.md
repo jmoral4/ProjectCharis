@@ -1,13 +1,13 @@
 # Containment and private-workload readiness
 
 **8 December 2026 — private workloads remain disabled.** The table summarizes
-historical synthetic runs, not an attestation of the current code or runtime.
+revision-specific synthetic checks. These reports cannot attest a live runtime.
 Trusted Core integration and owner disclosure authorization remain necessary.
 A passed report, paired device or `ready=true` inventory cannot grant private access.
 
 | Path | Verified | Private use |
 | --- | --- | --- |
-| macOS native CPU engine | Prior policy only: synthetic inference, selected denials and lifecycle cleanup. Hardened launcher not yet validated on Mac. | Experimental preflight hashes, not immutable runtime binding; no Core provider registered |
+| macOS native CPU engine | [16 native controls](evidence/2026-12-08-containment/macos-security-review.json) at `236b2b9`, including terminal isolation, CPU inference and owner-death cleanup. | Experimental preflight hashes, not immutable runtime binding; no Core provider registered |
 | Windows managed CPU Relay | Historical build demonstrated model inference and Mac–Windows routing. The revised launcher's native fixture covers profile ACLs, job limits, the full-size pipe frame, cancellation and parent death; it does not revalidate model output or denial evidence. | Bundled synthetic sessions only |
 | Existing loopback HTTP | Existing synthetic adapter and transport tests | Containment unverified |
 | GPU engines and RTX laptop | Not exercised here | Unverified |
@@ -15,7 +15,18 @@ A passed report, paired device or `ready=true` inventory cannot grant private ac
 Details: [Mac reproduction](MACOS-CONTAINMENT.md),
 [Windows adapter and reproduction](WINDOWS-CONTAINMENT.md).
 
-## Actual Mac–Windows exercise
+## Mac security review candidate
+
+On macOS 27.2 arm64 the published `bcfaf43` failed four native tests before
+workers could start. The combined `236b2b9` revision passed 245 of 269 Python
+tests with 23 Windows checks and one scanner check skipped. The scanner
+control passed separately with Gitleaks configured. Native
+Desktop checks, all five Core integration scenarios including workspace
+replacement, and local ad hoc signature verification passed. The synthetic
+worker used a separately built CPU-only runtime. The non-loopback test
+listener was on this Mac. See [reproduction and limits](MACOS-CONTAINMENT.md).
+
+## Historical Mac–Windows exercise
 
 The owner approved a disposable pairing test. Its one-use invitation was
 encrypted to the Windows test key and served only to that host. Both sides used

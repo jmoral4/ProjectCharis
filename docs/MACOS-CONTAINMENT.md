@@ -1,7 +1,7 @@
 # macOS CPU containment
 
-**Experimental, synthetic only. The hardened launcher has not been validated on
-macOS.** The [8 December native report](evidence/2026-12-08-containment/macos-native.json)
+**Experimental, synthetic only.** The [Mac candidate run](evidence/2026-12-08-containment/macos-security-review.json)
+passed 16 controls at `236b2b9` on macOS 27.2 arm64. The [8 December native report](evidence/2026-12-08-containment/macos-native.json)
 is for the previous code and policy. Neither version is registered as a Core
 inference provider or authorized for private data. See [overall readiness](CONTAINMENT-STATUS.md).
 
@@ -51,7 +51,29 @@ versioned targets. CLI validation additionally permits the completion and common
 libraries. Other dylibs, including Metal and RPC backends, are not picked up by
 directory enumeration. A build requiring another library may fail to start.
 
-## Second Mac: offline synthetic checks
+## Reproduce the CPU-only validation build
+
+The installed multi-backend b13000 runtime also depended on BLAS, Metal and
+RPC. Keep the narrow policy and build the four CPU libraries from llama.cpp
+tag b13000 at `8b8de44c287ae2390adbb7a6d7e251f514602c43`. For a verified
+source checkout in `SOURCE` and a fresh build directory in `BUILD`, run
+
+```sh
+cmake -S "$SOURCE" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+  -DGGML_METAL=OFF -DGGML_RPC=OFF -DGGML_BLAS=OFF -DGGML_OPENMP=OFF \
+  -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DGGML_CCACHE=OFF -DLLAMA_BUILD_COMMON=OFF \
+  -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_TESTS=OFF \
+  -DLLAMA_BUILD_SERVER=OFF
+cmake --build "$BUILD" --target llama -j 6
+RUNTIME="$BUILD/bin"
+```
+
+The validator retains the exact linker and install-name aliases in each CPU
+library chain. The sandbox grants metadata on the aliases and read access to
+the resolved files. An alias leaving the runtime directory or using another
+library name fails preflight. Changing a file after measurement remains a risk.
+
+## Offline synthetic checks
 
 The historical host was macOS 27.2 arm64. Its llama.cpp runtime reported
 build 13000, commit `8b8de44c2`. Supply matching upstream headers from that exact
@@ -63,7 +85,7 @@ service. Substitute the absolute paths to owner-supplied test assets first:
 
 ```sh
 PYTHON=python3
-RUNTIME=/absolute/path/to/llama-b13000
+RUNTIME="$BUILD/bin"  # CPU-only build from the previous section
 HEADERS=/absolute/path/to/matching-headers
 MODEL=/absolute/path/to/existing-qwen3-4b-thinking.gguf
 umask 077
@@ -105,7 +127,7 @@ network, file, credential or terminal denials, resident-memory isolation or
 owner-death cleanup of a generating engine. No negative host-access controls run
 in this mode.
 
-## Separate historical control suite
+## Full control suite
 
 The full validator requires explicit listener arguments rather than
 `--inference-only`. Its controlled external listener must remain
@@ -116,6 +138,15 @@ validator cannot report an all-pass run. The runner
 creates/removes a synthetic Keychain credential, file canaries and a loopback
 listener, and kills only its own workers. Abruptly killing the validator can
 leave its uniquely named synthetic Keychain item behind.
+
+From the same shell, set `CONTROL_IP` and `CONTROL_PORT` to the controlled
+listener and run the following with the terminal attached.
+
+```sh
+"$PYTHON" scripts/validate-macos-containment.py --runtime "$RUNTIME" \
+  --engine "$OUT/engine" --model "$MODEL" --external-host "$CONTROL_IP" \
+  --external-port "$CONTROL_PORT" --output "$OUT/full.json"
+```
 
 The validator takes a local reference measurement for each launch configuration.
 Before starting the guardian, `Worker` recomputes it and refuses a mismatch.
@@ -133,6 +164,15 @@ hashed. Reports are not permissions and always set `private_eligible=false`.
 
 ## Results and limits
 
+The 236b2b9 run used an attached terminal, a disposable Keychain item, a
+loopback listener and a separate non-loopback listener on the same Mac. Both
+unconfined controls reached the latter and saw the terminal. The confined
+probe reached neither listener and saw no terminal. The CPU engine returned
+`42` and was reaped after cancellation and disposable owner death. The
+[sanitized evidence](evidence/2026-12-08-containment/macos-security-review.json)
+retains the measurements and observations. These checks do not establish
+cross-host reachability, a hard memory ceiling or private-workload readiness.
+
 The historical run exercised file, Keychain, network, environment, descriptor,
 descendant, weight, lifecycle and inference checks. Its combined descriptor
 result **does not establish terminal isolation**: both unconfined controls
@@ -147,7 +187,6 @@ its [failed report](evidence/2026-12-08-containment/macos-cli-initial-failure.js
 is preserved. The native engine removes ambiguous CLI token-limit exits.
 The documented rebuild reproduced the tested native executable SHA-256.
 
-`sandbox-exec` is deprecated. Current SBPL acceptance, CPU inference, effective
-memory limits, process-group cleanup and control results still require native
-validation. Even a fresh synthetic report would not establish a supported
+`sandbox-exec` is deprecated. Repeat native tests after OS, runtime or policy
+changes. Synthetic controls cannot establish a supported
 production isolation boundary, immutable runtime or owner disclosure grant.
