@@ -4,6 +4,7 @@ Never import the application or accept model-controlled arguments here. The
 untrusted child gets only three pipes. EOF on the separate parent lifetime pipe
 kills/reaps it. The sandbox denies process-fork, including posix_spawn children.
 """
+import ctypes
 import os
 from pathlib import Path
 import selectors
@@ -18,12 +19,40 @@ def clean_environment():
             "LANG": "C", "LC_ALL": "C"}
 
 
+MEMORY_LIMIT = 16 * 1024**3
+
+
+class _Usage(ctypes.Structure):
+    # Darwin sys/resource.h, struct rusage_info_v0. No newer fields requested.
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [
+        (name, ctypes.c_uint64) for name in (
+            "user", "system", "idle", "interrupts", "pageins", "wired",
+            "resident", "footprint", "start", "exit")]
+
+
+def memory_monitor():
+    # Darwin aliases RLIMIT_AS to RLIMIT_RSS and rejects finite limits with
+    # EINVAL. Check libproc before launch and fail closed on sampling errors.
+    usage = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pid_rusage
+    usage.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.POINTER(_Usage))
+    usage.restype = ctypes.c_int
+
+    def measure(pid):
+        row = _Usage()
+        if usage(pid, 0, ctypes.byref(row)) != 0:
+            raise OSError(ctypes.get_errno(), "Cannot monitor worker memory")
+        return max(row.footprint, row.resident)
+
+    if not measure(os.getpid()):
+        raise RuntimeError("Cannot verify memory accounting")
+    return measure
+
+
 def set_worker_limits():
     import resource
 
     for kind, requested in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0),
-                            (resource.RLIMIT_NOFILE, 64), (resource.RLIMIT_CPU, 360),
-                            (resource.RLIMIT_AS, 16 * 1024**3)):
+                            (resource.RLIMIT_NOFILE, 64), (resource.RLIMIT_CPU, 360)):
         inherited = resource.getrlimit(kind)
         limit = min([requested, *(v for v in inherited if v != resource.RLIM_INFINITY)])
         resource.setrlimit(kind, (limit, limit))
@@ -67,6 +96,7 @@ def supervise(original_lifetime, cwd, profile_file, deadline, argv):
         pass
     # Hard limits are inherited and cannot be raised by the model process.
     # No core dumps may retain prompts after an engine crash.
+    measure = memory_monitor()
     set_worker_limits()
     if time.monotonic() >= deadline:
         return 1
@@ -88,6 +118,14 @@ def supervise(original_lifetime, cwd, profile_file, deadline, argv):
         received = emitted = 0
         input_eof = output_eof = False
         while time.monotonic() < deadline:
+            if child.returncode is None:
+                try:
+                    if measure(child.pid) > MEMORY_LIMIT:
+                        return 1
+                except OSError:
+                    # A short-lived worker can exit before its final pipe read.
+                    if child.poll() is None:
+                        raise
             for key, _ in selector.select(0.02):
                 if key.data == "lifetime":
                     return 1

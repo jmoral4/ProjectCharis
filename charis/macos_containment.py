@@ -63,6 +63,7 @@ def _resolve_policy(read_files, executables):
 (allow sysctl-read (sysctl-name "hw.ncpu") (sysctl-name "hw.physicalcpu")
  (sysctl-name "hw.logicalcpu") (sysctl-name "hw.memsize") (sysctl-name "hw.pagesize"))
 (allow file-read-metadata {parents})
+(allow file-read-data (literal "/"))
 (allow file-read* (subpath "/System/Library/Frameworks") (subpath "/System/Library/PrivateFrameworks")
  (subpath "/System/Library/dyld") (subpath "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld")
  (subpath "/System/Volumes/Preboot/Cryptexes/OS/usr/lib") (subpath "/usr/lib")

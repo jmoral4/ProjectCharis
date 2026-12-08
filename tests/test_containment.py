@@ -204,6 +204,7 @@ class MacLaunchContractTests(unittest.TestCase):
                   mock.patch.object(os, "dup", return_value=3), mock.patch.object(os, "close"),
                   mock.patch.object(os, "set_blocking"), mock.patch.object(os, "read", side_effect=BlockingIOError),
                   mock.patch.object(worker_guardian, "set_worker_limits"),
+                  mock.patch.object(worker_guardian, "memory_monitor"),
                   mock.patch.object(subprocess, "Popen") as spawn,
                   mock.patch.object(worker_guardian.selectors, "DefaultSelector", side_effect=OSError("selector")),
                   mock.patch.object(sys, "argv", ["guardian", "10", "/", str(profile),
@@ -229,7 +230,7 @@ class MacLaunchContractTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, resource=resource):
             worker_guardian.set_worker_limits()
         resource.setrlimit.assert_any_call(resource.RLIMIT_CPU, (30, 30))
-        resource.setrlimit.assert_any_call(resource.RLIMIT_AS, (16 * 1024**3,) * 2)
+        self.assertNotIn(mock.call(resource.RLIMIT_AS, mock.ANY), resource.setrlimit.call_args_list)
 
 
 @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("CHARIS_NATIVE_CONTAINMENT_TESTS") == "1",
