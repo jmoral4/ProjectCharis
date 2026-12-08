@@ -82,6 +82,8 @@ class MacLaunchContractTests(unittest.TestCase):
             self.assertIn(f"(allow process-exec (literal {json.dumps(str(path))}))", profile)
             self.assertNotIn("(allow sysctl-read)", profile)
             self.assertNotIn("(allow file-read-metadata)", profile)
+            self.assertIn('(allow file-read-data (literal "/"))', profile)
+            self.assertNotIn('(subpath "/")', profile)
             self.assertNotIn(f"(subpath {json.dumps(str(path.parent))})", profile)
 
     def test_runtime_files_require_named_cpu_libraries_and_ignore_extras(self):
@@ -266,6 +268,7 @@ class NativeWorkerTests(unittest.TestCase):
 
     def test_timeout_reaps_worker(self):
         worker = self.worker("--hang")
+        self.addCleanup(worker.close)
         pid = int(worker.process.stdout.readline())
         with self.assertRaises(subprocess.TimeoutExpired):
             worker.communicate(timeout=0.1)
@@ -294,8 +297,16 @@ class NativeWorkerTests(unittest.TestCase):
                 os.close(descriptor)
 
     def test_guardian_setup_failure_reaps_already_spawned_worker(self):
-        # Inject a host selector failure in an isolated guardian process, after
-        # real sandboxed spawn. Never lower the test runner's own resource caps.
+        self.assert_guardian_reaps("selector")
+
+    def test_guardian_reaps_on_memory_excess_or_measurement_failure(self):
+        for fault in ("memory", "measurement"):
+            with self.subTest(fault=fault):
+                self.assert_guardian_reaps(fault)
+
+    def assert_guardian_reaps(self, fault):
+        # Inject failures in an isolated guardian after real sandboxed spawn.
+        # Never lower the test runner's own resource caps.
         code = '''
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -308,8 +319,16 @@ def record(*args, **kwargs):
 def unavailable():
     raise OSError("synthetic selector exhaustion")
 guard.subprocess.Popen = record
-guard.selectors.DefaultSelector = unavailable
-sys.argv = [sys.argv[0], *sys.argv[2:]]
+fault = sys.argv[2]
+if fault == "selector":
+    guard.selectors.DefaultSelector = unavailable
+elif fault == "memory":
+    guard.MEMORY_LIMIT = 1
+else:
+    def unavailable_measurement(pid):
+        raise OSError("synthetic libproc failure")
+    guard.memory_monitor = lambda: unavailable_measurement
+sys.argv = [sys.argv[0], *sys.argv[3:]]
 guard.main()
 '''
         read_fd, write_fd = os.pipe()
@@ -317,10 +336,11 @@ guard.main()
             profile = Path(self.directory.name) / "test.sb"
             profile.write_text(policy([], [self.probe]))
             result = subprocess.run([sys.executable, "-I", "-c", code,
-                str(Path(__file__).resolve().parents[1]), str(read_fd), "/", str(profile), str(time.monotonic() + 5),
+                str(Path(__file__).resolve().parents[1]), fault, str(read_fd), "/", str(profile), str(time.monotonic() + 30),
                 str(self.probe), "--hang"], pass_fds=(read_fd,), stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, timeout=5)
             self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(profile.exists())
             pid = int(result.stdout.strip())
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)

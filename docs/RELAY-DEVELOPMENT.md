@@ -19,7 +19,7 @@ remains version 2; update Desktop for role-aware selectors.
 The commands below use the macOS Core host. For a Windows Core host, use
 [Windows Desktop's Relay controls](../desktop/windows/README.md#relay-devices).
 Relay targets Windows and macOS, using Python 3.11+ with TLS 1.3 support,
-SQLite 3.37+, OpenSSL (on PATH on macOS; on Windows,
+SQLite 3.37+, OpenSSL (fixed at `/usr/bin/openssl` on macOS, on Windows,
 [select a trusted installation](WINDOWS-RELAY.md#select-openssl)), and an
 already-running local Ollama engine. No Python runtime packages are installed. Build the portable Relay on the
 development Mac:
@@ -31,7 +31,8 @@ development Mac:
 Copy `relay/dist/charis-relay.pyz` to the remote machine and run it using Python.
 The zipapp excludes Core, the owner client and the Core database implementation.
 The default HTTP path never installs a service, downloads weights or starts an inference engine.
-Record the transferred artifact's SHA-256 and `openssl version` in the remote
+Record the transferred artifact's SHA-256 and certificate tool version
+(`/usr/bin/openssl version` on macOS) in the remote
 checklist. [Two-device Mac-to-Windows connectivity was validated](WINDOWS-LAN-VALIDATION.md);
 the laptop and full three-device exercise remain open.
 

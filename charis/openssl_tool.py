@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 
 from .errors import StoreError
 
@@ -47,6 +48,10 @@ def _windows_executable(path):
 
 
 def openssl_executable():
+    if sys.platform == "darwin":
+        # macOS ships this on the signed system volume. Never search PATH or
+        # fall back to an owner-writable installation for certificate secrets.
+        return "/usr/bin/openssl"
     if os.name != "nt":
         executable = shutil.which("openssl")
         if executable is None:
@@ -73,7 +78,10 @@ def openssl(*args, input=None):
     executable = openssl_executable()
     environment = {key: os.environ[key] for key in ("PATH", "SystemRoot", "TEMP", "TMP") if key in os.environ}
     cwd = None
-    if os.name == "nt":
+    if sys.platform == "darwin":
+        cwd = "/"
+        environment = {"PATH": "/usr/bin:/bin"}
+    elif os.name == "nt":
         # Also keep an unrelated directory or PATH entry out of dependency lookup.
         cwd = str(Path(executable).parent)
         environment["PATH"] = cwd

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +45,24 @@ class CertificateStdinTests(unittest.TestCase):
     def test_explicit_input_is_preserved(self):
         supplied = b"synthetic certificate subprocess input\n"
         self.assertEqual(self.digest_in_child(supplied), hashlib.sha256(supplied).hexdigest())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS system certificate tool")
+class MacCertificateToolTests(unittest.TestCase):
+    def test_path_substitute_never_receives_certificate_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / "openssl"
+            marker = Path(directory) / "launched"
+            fake.write_text('#!/bin/sh\n: > "${0%/*}/launched"\n')
+            fake.chmod(0o700)
+            subprocess.run([str(fake)], check=True, timeout=5)
+            self.assertTrue(marker.is_file())
+            marker.unlink()
+            with patch.dict(os.environ, {"PATH": directory, "CHARIS_OPENSSL": str(fake)}):
+                self.assertEqual(openssl_tool.openssl_executable(), "/usr/bin/openssl")
+                digest = openssl_tool.openssl("dgst", "-sha256", input=OWNER_COMMAND)
+                self.assertFalse(marker.exists())
+                self.assertEqual(digest.decode().split()[-1], hashlib.sha256(OWNER_COMMAND).hexdigest())
 
 
 @unittest.skipUnless(os.name == "nt", "Windows executable resolution")

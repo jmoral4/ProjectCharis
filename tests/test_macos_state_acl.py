@@ -175,3 +175,38 @@ class DarwinACLTests(unittest.TestCase):
                 finally:
                     subprocess.run(["/bin/chmod", "-N", str(target)], check=True)
                 self.assertEqual(read_json(path), {})
+
+    def test_native_database_sidecar_and_socket_acl_rejected_before_use(self):
+        import pwd
+        owner = pwd.getpwuid(os.getuid()).pw_name
+        with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+            state = Path(directory)
+            with Store(state) as store:
+                task = store.new("Synthetic ACL recovery")
+            for name in ("charis.sqlite3", "charis.sqlite3-journal", "charis.sqlite3-wal", "charis.sqlite3-shm"):
+                path = state / name
+                if name != "charis.sqlite3":
+                    path.write_bytes(b"synthetic sidecar")
+                    path.chmod(0o600)
+                before = path.read_bytes()
+                with self.subTest(name=name):
+                    subprocess.run(["/bin/chmod", "+a", f"user:{owner} allow read", path], check=True)
+                    with patch("sqlite3.connect") as connect, self.assertRaisesRegex(StoreError, "extended ACL"), Store(state):
+                        self.fail("SQLite opened a store with an extended ACL")
+                    connect.assert_not_called()
+                    self.assertEqual(path.read_bytes(), before)
+                    subprocess.run(["/bin/chmod", "-N", path], check=True)
+                    if name != "charis.sqlite3":
+                        path.unlink()
+            with Store(state) as store:
+                self.assertEqual(store.task(task)["objective"], "Synthetic ACL recovery")
+            with socket.socket(socket.AF_UNIX) as sock:
+                path = state / "core.sock"
+                sock.bind(str(path))
+                path.chmod(0o600)
+                check_socket(path)
+                subprocess.run(["/bin/chmod", "+a", f"user:{owner} allow read", path], check=True)
+                with self.assertRaisesRegex(StoreError, "extended ACL"):
+                    check_socket(path)
+                subprocess.run(["/bin/chmod", "-N", path], check=True)
+                check_socket(path)

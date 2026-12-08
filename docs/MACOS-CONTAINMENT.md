@@ -13,7 +13,9 @@ private pipes. The guardian constructs its own fixed child environment. It
 passes a mode-0600 policy file to `sandbox-exec -f`, not the policy text on
 either command line. Ordinary executable arguments and paths are not secrets.
 The deny-by-default policy names one executable per launch, its input files and
-specific OS framework/loader directories, randomness and stdin. It allows
+specific OS framework/loader directories, randomness and stdin. The loader
+requires data access to the root directory itself on macOS 27.2. This permits
+listing root entries, without granting recursive reads. It allows
 metadata for path traversal and five named hardware sysctls, not host-wide
 metadata or sysctl access. There are no file-write, network, fork or
 credential-service IPC grants. The inference policy does not grant execution
@@ -27,10 +29,12 @@ the guardian stalls during close, the owner can kill the whole group. Input is
 bounded to 64 KiB plus four framing bytes, output to 64 KiB. Owner and guardian
 use a common launch deadline of at most 95 seconds; a shorter communication
 timeout cancels the worker. Core dumps and file growth are disabled; descriptors
-are capped at 64 and CPU time at 360 seconds. The guardian requests a 16 GiB
-`RLIMIT_AS` ceiling (or the tighter inherited limit) and refuses to launch if it
-cannot install its limits. This is **not proof of a physical-memory limit on
-Darwin** and says nothing about GPU memory.
+are capped at 64 and CPU time at 360 seconds. Darwin on macOS 27.2 rejected finite
+`RLIMIT_AS` settings with `EINVAL`. The guardian checks libproc accounting before
+launch and samples the worker's resident size and physical footprint on each
+supervision loop (20 ms selector timeout). It terminates a live worker when
+either exceeds 16 GiB or accounting fails. **This is a sampled watchdog.** It
+cannot prevent transient spikes, guarantee a hard ceiling or isolate GPU memory.
 
 The portable native engine in `windows/engine.cpp` consumes one little-endian
 length-prefixed prompt and emits generated UTF-8 bytes. It accepts no
