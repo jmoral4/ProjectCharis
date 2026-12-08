@@ -197,6 +197,8 @@ class Relay:
                 self.delivery = loop.create_future()
                 await self.send(dict(value, kind="bound"), cancel=cancel)
                 dispatch = await asyncio.wait_for(self.delivery, 10)
+                if dispatch is None:
+                    raise ProviderError("Core disconnected before delivery")
                 if (any(dispatch[k] != value[k] for k in ("request_id", "runtime", "role", "model"))
                         or self.check_payload(dispatch) != value["role"]):
                     raise ProtocolError("Managed attempt changed")
@@ -295,7 +297,9 @@ class Relay:
             if heartbeat:
                 heartbeat.cancel()
             if self.delivery is not None and not self.delivery.done():
-                self.delivery.cancel()
+                # A cancelled child task would propagate CancelledError
+                # through session() and stop the reconnect loop.
+                self.delivery.set_result(None)
             if self.cancel:
                 self.cancel.set(); self.adapter.cancel(self.request_id)
             writer.close()

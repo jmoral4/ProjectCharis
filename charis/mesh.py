@@ -55,7 +55,7 @@ class Peer:
         self.runtime = None
         self.expected = None
         self.wake = None
-        self.sent = False
+        self.sent = self.prepared = False
 
 
 class Mesh:
@@ -360,7 +360,6 @@ class Mesh:
 
         peer.pending, peer.acked = request["id"], False
         peer.allow_chunks = role == "answer"
-        started = False
         future = peer.future = asyncio.get_running_loop().create_future()
         try:
             current()
@@ -372,11 +371,10 @@ class Mesh:
                 fields.update(role=role, runtime=runtime)
                 peer.wake = asyncio.Event()
                 def preparing():
-                    nonlocal started
                     current()
                     self.disclosures.check(peer, request, role)
                     peer.expected = message("bound", **fields)
-                    started = True
+                    peer.prepared = True
                 await peer.send(message("prepare", **fields), guard=preparing)
                 await peer.wake.wait()
                 if peer.expected is not None:
@@ -387,8 +385,8 @@ class Mesh:
             return await future
         finally:
             peer.expected = peer.wake = None
-            started = started or peer.sent
-            peer.sent = False
+            started = peer.prepared or peer.sent
+            peer.prepared = peer.sent = False
             # Close on cancellation/timeout. Reconnect cannot resurrect this attempt.
             if not future.done() or future.cancelled():
                 future.cancel()
@@ -402,6 +400,11 @@ class Mesh:
     def cancel(self, device, request_id):
         peer = self.peers.get(device)
         if peer and peer.pending == request_id:
+            if not peer.sent and not peer.prepared and peer.wake:
+                # No frame left Core. Wake the owner wait without tearing
+                # down a healthy connection. current() rejects the stale ID.
+                peer.wake.set()
+                return
             # Fail closed: closing this Relay connection cancels its one request;
             # other devices and the shared inference service stay running.
             self.cancel_reconnect_until[device] = time.monotonic() + STALE_SECONDS

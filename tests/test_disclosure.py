@@ -175,6 +175,38 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(StoreError):
                 validate_command(dict(v=2, command="pin_runtime", args={**self.pin, **bad}))
 
+    async def test_disconnect_while_waiting_for_material_does_not_cancel_relay(self):
+        task, rid, item = await self.start()
+        peer = self.service.mesh.peers[self.device]
+        send = self.relay.send
+
+        async def drop(value, **options):
+            if value["kind"] == "bound":
+                peer.writer.transport.abort()
+                return
+            await send(value, **options)
+
+        self.relay.send = drop
+        self.grants.approve(rid, item["scope"])
+        await test_mesh.until(lambda: self.tasks[0].done())
+        self.assertFalse(self.tasks[0].cancelled())
+        self.assertIsInstance(self.tasks[0].exception(), (OSError, asyncio.IncompleteReadError))
+        self.assertFalse(self.frames)
+        self.assertFalse(self.adapter.received)
+        self.assertEqual(self.relay.db.execute("SELECT state FROM attempts WHERE id=?", (rid,)).fetchone()[0],
+                         "finished_or_uncertain")
+
+    async def test_cancel_before_owner_grant_preserves_connection(self):
+        task, rid, item = await self.start()
+        peer = self.service.mesh.peers[self.device]
+        self.dispatch("cancel", {"task_id": task})
+        with self.assertRaises(StoreError):
+            self.grants.approve(rid, item["scope"])
+        await test_mesh.until(lambda: rid not in self.service.jobs)
+        self.assertIs(peer, self.service.mesh.peers[self.device])
+        self.assertFalse(self.frames)
+        self.assertFalse(self.adapter.checked.is_set())
+
     async def test_missing_or_wrong_pin_preserves_peer_and_budget(self):
         task = self.dispatch("new_demo", {"fixture_id": "containment"})
         self.dispatch("configure", dict(task_id=task, **self.placement))
