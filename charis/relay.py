@@ -18,6 +18,7 @@ from .certificates import context, fingerprint, request_key
 from .errors import StoreError
 from .keyvault import KeyVault
 from .local_provider import LocalProvider
+from .macos_menu import status_item
 from .provider import ProviderError, OutputLimitExceeded
 from .relay_files import lock, open_database, read_json, save_json
 from .relay_protocol import (HEARTBEAT_SECONDS, WORK_ROLES, Sender, envelope_role, message,
@@ -337,7 +338,7 @@ class Relay:
 
 
 async def supervised(relay, stop_on_eof):
-    if not stop_on_eof:
+    if not stop_on_eof and sys.platform != "darwin":
         return await relay.serve()
     loop = asyncio.get_running_loop()
     stopped = asyncio.Event()
@@ -347,17 +348,19 @@ async def supervised(relay, stop_on_eof):
         finally:
             if not loop.is_closed():
                 loop.call_soon_threadsafe(stopped.set)
-    threading.Thread(target=watch, daemon=True).start()
-    service = asyncio.create_task(relay.serve())
-    waiter = asyncio.create_task(stopped.wait())
-    try:
-        await asyncio.wait((service, waiter), return_when=asyncio.FIRST_COMPLETED)
-        if service.done():
-            await service
-    finally:
-        service.cancel()
-        waiter.cancel()
-        await asyncio.gather(service, waiter, return_exceptions=True)
+    if stop_on_eof:
+        threading.Thread(target=watch, daemon=True).start()
+    async with status_item("Relay", stopped):
+        service = asyncio.create_task(relay.serve())
+        waiter = asyncio.create_task(stopped.wait())
+        try:
+            await asyncio.wait((service, waiter), return_when=asyncio.FIRST_COMPLETED)
+            if service.done():
+                await service
+        finally:
+            service.cancel()
+            waiter.cancel()
+            await asyncio.gather(service, waiter, return_exceptions=True)
 
 
 def main(argv=None):

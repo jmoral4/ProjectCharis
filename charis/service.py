@@ -18,6 +18,7 @@ from .provider import SCRIPT_SCENARIOS, CapabilityUnavailable, InvalidReply, Out
 from .providers import PlacementUnavailable, ProviderRegistry, SYNTHETIC_FIXTURES, UnsupportedRole
 from .store import Store, StoreError, validate_objective
 from .mesh import Mesh
+from .macos_menu import status_item
 from .windows_contained import MODEL as MANAGED_MODEL
 
 
@@ -467,6 +468,10 @@ class CoreService:
         await asyncio.wait_for(writer.drain(), IO_TIMEOUT)
 
     async def run(self):
+        async with status_item("Core", self.stop):
+            await self._run()
+
+    async def _run(self):
         listener, identity = prepare_socket(self.path)
         loop = asyncio.get_running_loop()
         server = None

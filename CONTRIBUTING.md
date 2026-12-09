@@ -26,7 +26,8 @@ printf 'Use this state directory in the second terminal: %s\n' "$state"
 .venv/bin/python -m charis --state-dir "$state" serve
 ```
 
-Core runs in this terminal until explicitly stopped. After its JSON readiness
+Core runs in this terminal until explicitly stopped. On macOS you can also
+quit it from its [menu bar item](docs/DESKTOP-DEVELOPMENT.md#macos-menu-bar). After its JSON readiness
 message, open a second terminal in the repository root and use the printed path:
 
 ```sh

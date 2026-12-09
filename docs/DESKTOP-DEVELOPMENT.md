@@ -13,6 +13,30 @@ streaming events and one loopback Chat Completions adapter. The Core remains the
 only SQLite owner. Desktop uses the same owner-checked Unix socket as the CLI and
 never owns inference jobs. No third-party Python or Swift packages are required.
 
+## macOS menu bar
+
+Hover over a Charis icon to see the component's name and purpose. Click or
+right-click it and choose **Quit** to stop just that instance.
+
+| Icon | Component | What Quit does |
+| --- | --- | --- |
+| Chat bubbles | Charis Desktop | Closes the app. Core keeps running jobs. |
+| Processor | Charis Core | Stops the local service and its Mesh listener, pausing unfinished work for recovery. |
+| Antenna | Charis Relay | Stops the local Relay and its reconnect loop. Pairing is preserved. |
+
+Core and Relay show their process ID in the menu so you can distinguish
+multiple instances. “Running” means the local process is running. Check
+`devices` on Core for Relay connectivity and approval. Quitting Relay does
+not quit a separately started model server.
+
+Each macOS `serve` command for the console user starts one Apple
+`/usr/bin/osascript` child to host its AppKit menu. This keeps the menu
+responsive during work and independent of Desktop. The helper exits when
+its private pipe closes. No login item or persistent helper is installed.
+Other users' headless sessions get no menu. If a menu fails to start or
+closes unexpectedly, check the service terminal for a warning and use
+Control-C there to stop the service.
+
 ## Build and open Desktop
 
 Use macOS 14 or newer and Swift 6 or newer. The development build was checked with
