@@ -10,8 +10,8 @@ observer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/obs
 class ObserverTests(unittest.TestCase):
     def test_file_controls_must_reach_targets_and_only_expected_opens_succeed(self):
         check = observer["check_access"]
-        controls = [0] * 4
-        observed = [5] * 4 + [0, 0]
+        controls = [0] * 6
+        observed = [5] * 6 + [0, 0]
         check(controls, observed)
         for group in (controls, observed):
             for i, original in enumerate(group):

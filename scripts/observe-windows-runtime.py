@@ -101,6 +101,13 @@ def token_info(kernel, api, security, process, stack):
     token = W.HANDLE()
     require(api.OpenProcessToken(process, 8, C.byref(token)), "Cannot inspect engine token")
     stack.callback(kernel.CloseHandle, token)
+    sid = container_sid(kernel, api, security, token)
+    profile = profile_name(sid)
+    require(re.fullmatch(r"Charis\.Test\.[0-9a-f]{32}", profile, re.I), "Unexpected AppContainer")
+    return sid, profile
+
+
+def container_sid(kernel, api, security, token):
     def field(kind):
         data = C.create_string_buffer(8192)
         length = W.DWORD()
@@ -109,27 +116,24 @@ def token_info(kernel, api, security, process, stack):
     require(W.DWORD.from_buffer(field(29)).value == 1 and W.DWORD.from_buffer(field(30)).value == 0,
             "Expected capability-free AppContainer")
     data = field(31)
-    sid = security.sid_string(C.c_void_p.from_buffer(data), api, kernel)
-    profile = profile_name(sid)
-    require(re.fullmatch(r"Charis\.Test\.[0-9a-f]{32}", profile, re.I), "Unexpected AppContainer")
-    return sid, profile
+    return security.sid_string(C.c_void_p.from_buffer(data), api, kernel)
 
 
 def check_access(controls, observed):
-    require(controls == [0, 0, 0, 0] and observed == [5, 5, 5, 5, 0, 0],
+    require(controls == [0] * 6 and observed == [5] * 6 + [0, 0],
             "Missing file control, permitted access or unexpected error")
     return dict(owner_controls=controls, engine_token_results=observed)
 
 
-def file_access(kernel, api, security, engine, runtime):
+def file_access(kernel, api, security, engine, runtime, sid):
     from charis.relay_files import open_database
     create = kernel.CreateFileW
     create.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
     create.restype = W.HANDLE
 
-    def attempt(path, write=False):
-        # OPEN_EXISTING, FILE_WRITE_DATA or FILE_READ_DATA. Never mutate a target.
-        handle = create(str(path), 2 if write else 1, 7, None, 3, 0, None)
+    def attempt(path, access=1):
+        # OPEN_EXISTING with read, write or append data. Never mutate a target.
+        handle = create(str(path), access, 7, None, 3, 0, None)
         if handle == W.HANDLE(-1).value:
             return C.get_last_error()
         require(kernel.CloseHandle(handle), "File handle cleanup failed")
@@ -156,17 +160,29 @@ def file_access(kernel, api, security, engine, runtime):
         security.verify(database)
 
         def probes(base):
-            return [attempt(host), attempt(database), attempt(base / "policy", True),
-                    attempt(base / "model.gguf", True)]
+            return [attempt(host), attempt(database)] + [
+                attempt(base / name, access) for access in (2, 4) for name in ("policy", "model.gguf")]
 
         controls = probes(root)
         token = W.HANDLE()
         require(api.OpenProcessToken(engine, 10, C.byref(token)), "Cannot duplicate engine identity")
         stack.callback(kernel.CloseHandle, token)
         api.ImpersonateLoggedOnUser.argtypes = [W.HANDLE]
+        api.OpenThreadToken.argtypes = [W.HANDLE, W.DWORD, W.BOOL, C.POINTER(W.HANDLE)]
+        kernel.GetCurrentThread.restype = W.HANDLE
+        def verify_thread():
+            effective = W.HANDLE()
+            require(api.OpenThreadToken(kernel.GetCurrentThread(), 8, True, C.byref(effective)),
+                    "Missing effective token")
+            stack.callback(kernel.CloseHandle, effective)
+            require(container_sid(kernel, api, security, effective) == sid
+                    and kernel.WaitForSingleObject(engine, 0) == 258, "Wrong or stale identity")
+
         require(api.ImpersonateLoggedOnUser(token), "Cannot apply engine identity")
         try:
+            verify_thread()
             observed = probes(runtime) + [attempt(runtime / name) for name in ("policy", "model.gguf")]
+            verify_thread()
         finally:
             if not api.RevertToSelf():
                 os._exit(1)
@@ -348,7 +364,7 @@ def observe(cpu, adapter, pool, value):
             require(ready, "Unexpected launcher")
             limits = inspect_job(kernel, *handles)
             env = [environment_summary(inspect_environment(kernel, h), cpu.environment()) for h in handles]
-            access = file_access(kernel, api, security, handles[1], adapter.runtime)
+            access = file_access(kernel, api, security, handles[1], adapter.runtime, sid)
             reply = json.loads(future.result(timeout=max(1, deadline - time.monotonic())))
             require(reply["request_id"] == rid and reply["op"] == "answer", "Wrong attempt")
             require(all(kernel.WaitForSingleObject(h, 1000) == 0 for h in handles), "Process remained")
@@ -406,6 +422,9 @@ def run():
                                      first_engine_sample=a["early"]) for a in attempts],
                   job_handles_including_observer=2, engine_job_handles=0,
                   file_access=[a["access"] for a in attempts], final_binding_verified=True,
+                  live_effective_identity_checked_before_and_after=True,
+                  access_order=["owner_read", "database_read", "policy_write", "weights_write",
+                                "policy_append", "weights_append", "policy_read", "weights_read"],
                   launcher_job_limits=[a["limits"] for a in attempts],
                   system_modules=[{k: v for k, v in a.items() if k.startswith("system_")} for a in attempts])
     with args.report.open("x", encoding="utf-8", newline="\n") as out:
