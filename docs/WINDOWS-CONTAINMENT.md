@@ -127,8 +127,9 @@ Get-Content -Raw -LiteralPath $invitePath | python scripts/windows-relay.py --st
 python scripts/windows-relay.py --state-dir $state serve --runtime relay/dist/containment --gguf $gguf
 ```
 
-Independently compare fingerprints, approve at Core, and use bundled synthetic
-tasks only. Follow the [Core pin and disclosure steps](REMOTE-DISCLOSURE.md) for each attempt. Stop with Ctrl+C. Supervisors may use `--stop-on-eof` and close the
+Independently compare fingerprints and approve the device at Core. Use
+[Development chat](INTERACTIVE-MVP.md) for non-sensitive interactive testing.
+For bundled qualification tasks, follow the [Core pin and disclosure steps](REMOTE-DISCLOSURE.md) for each attempt. Stop with Ctrl+C. Supervisors may use `--stop-on-eof` and close the
 dedicated stdin pipe for graceful teardown. Revoke at Core and disconnect
 locally when retiring the pairing. An ungraceful Relay exit can leave a
 disposable profile and staged model copy. The native launcher loses its

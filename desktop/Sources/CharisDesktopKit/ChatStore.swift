@@ -2,6 +2,23 @@ import Combine
 import Foundation
 
 @MainActor
+package final class DevelopmentDraft: ObservableObject, Identifiable {
+    package let id = UUID()
+    let workspace: String
+    let target: ProviderInfo
+    @Published package var fingerprint: String
+    @Published package var runtime: String
+    @Published package var objective = ""
+
+    init(_ target: ProviderInfo, workspace: String, checked: (String, String)?) {
+        self.target = target
+        self.workspace = workspace
+        fingerprint = checked?.0 ?? ""
+        runtime = checked?.1 ?? ""
+    }
+}
+
+@MainActor
 public final class ChatStore: ObservableObject {
     package struct Cancellation: Identifiable {
         package let id = UUID()
@@ -23,6 +40,8 @@ public final class ChatStore: ObservableObject {
     @Published public var error: String?
     @Published public var newProvider = "scripted"
     @Published public var settingsPresented = false
+    @Published package var developmentTarget: DevelopmentDraft?
+    private var checkedTargets: [String: (String, String)] = [:]
     @Published public var reviewerSheet = false
     @Published public var reviewerProvider = "scripted-b"
     @Published public var reviewExcerpt = ""
@@ -62,7 +81,25 @@ public final class ChatStore: ObservableObject {
     public var reviewerOptions: [ProviderInfo] {
         providers.filter { $0.supports("reviewer") && (!$0.syntheticOnly || selected?.mode == "synthetic") }
     }
+    package var developmentTargets: [ProviderInfo] {
+        providers.filter { $0.provider == "relay:" + $0.device && $0.model == "mistral-nemo:contained-cpu"
+            && $0.supports("answer") && $0.ready }
+    }
+    package var isDevelopment: Bool {
+        guard let selected, selected.mode == "synthetic" else { return false }
+        return details[selected.id]?["session"]["fixture_id"].string == "development-v1"
+    }
+    package var developmentActive: Bool {
+        guard isDevelopment, let id = selectedId else { return false }
+        return details[id]?["development_active"] == .bool(true)
+    }
+    package func openDevelopment(_ target: ProviderInfo) {
+        guard let storeId, connected, !busy else { return }
+        error = nil
+        developmentTarget = DevelopmentDraft(target, workspace: storeId, checked: checkedTargets[target.device])
+    }
     public var readyForChat: Bool {
+        if isDevelopment && !developmentActive { return false }
         guard let placement = selectedPlacement else { return false }
         return placement.ready && canPlaceMain(placement)
     }
@@ -90,6 +127,7 @@ public final class ChatStore: ObservableObject {
     public func newChat() { selectedId = nil; error = nil }
     private func clearWorkspaceControls() {
         cancellation = nil
+        developmentTarget = nil; checkedTargets = [:]
         reviewerSheet = false; reviewContextExpanded = false
         reviewExcerpt = ""; reviewCriteria = ""; mainInstructions = ""; reviewerInstructions = ""
         reviewerProvider = "scripted-b"; newProvider = "scripted"
@@ -190,13 +228,13 @@ public final class ChatStore: ObservableObject {
         return result
     }
     public func send() async {
-        let text = draft, id = selectedId, provider = newProvider
+        let text = draft, id = selectedId, provider = newProvider, development = isDevelopment
         let placement = selectedPlacement
         let revision = draftRevision, identity = storeId
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         await action {
             if let id {
-                _ = try await submit("ask", executionArgs(id, provider: selected?.provider).merging(["question": .string(text)]) { _, new in new })
+                _ = try await submit(development ? "development_ask" : "ask", executionArgs(id, provider: selected?.provider).merging(["question": .string(text)]) { _, new in new })
                 if storeId == identity && draftRevision == revision { drafts[id] = "" }
             } else {
                 guard let placement, placement.provider == provider,
@@ -211,6 +249,26 @@ public final class ChatStore: ObservableObject {
                 _ = try await client.call("configure", ["task_id": .int(created), "provider": .string(provider), "model": .string(placement.model), "device": .string(placement.device)])
                 _ = try await submit("run", executionArgs(created, provider: provider))
             }
+        }
+    }
+    package func startDevelopment(_ draft: DevelopmentDraft) async {
+        let entry = draft.target, workspace = draft.workspace, objective = draft.objective
+        let fingerprint = draft.fingerprint, runtime = draft.runtime
+        await action {
+            guard storeId == workspace, developmentTarget === draft,
+                  developmentTargets.contains(where: { $0.id == entry.id && $0.model == entry.model }) else {
+                throw CoreError("The workspace or Relay changed. Reopen the development chat.")
+            }
+            let result = try await client.call("new_development", [
+                "store_id": .string(workspace), "device": .string(entry.device),
+                "model": .string(entry.model), "fingerprint": .string(fingerprint),
+                "runtime": .string(runtime), "objective": .string(objective)
+            ])
+            guard let id = result.integer else { throw CoreError("Core did not return a development chat ID.") }
+            checkedTargets[entry.device] = (fingerprint, runtime)
+            selectedId = id
+            developmentTarget = nil
+            _ = try await submit("run", ["task_id": .int(id)])
         }
     }
     public func createDemo(_ fixture: String) async {

@@ -1,5 +1,8 @@
 # Desktop and concurrent chats
 
+To type your own non-sensitive prompts on a managed Windows CPU Relay,
+use [Development chat](INTERACTIVE-MVP.md#try-it-in-the-app).
+
 For the native Windows WPF client, see [Windows Desktop](../desktop/windows/README.md).
 The SwiftUI and Unix socket instructions below apply to macOS.
 

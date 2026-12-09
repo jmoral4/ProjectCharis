@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+from .fixtures import DEVELOPMENT_FIXTURE
 from .certificates import context, fingerprint, issue
 from .errors import StoreError
 from .disclosure import Disclosures
@@ -54,6 +55,7 @@ class Peer:
         self.last_inventory = None
         self.runtime = None
         self.host_decision = None
+        self.development = {}
         self.expected = None
         self.wake = None
         self.sent = self.prepared = False
@@ -162,6 +164,8 @@ class Mesh:
             self._invalidate_device_work(device, "host_trust_removed", managed_only=True)
         self.disclosures.forget_host(device)
         peer = self.peers.get(device)
+        if peer:
+            peer.development.clear()
         if peer and peer.pending and peer.runtime is not None:
             try:
                 self.disconnect(peer, "host_trust_removed")
@@ -229,6 +233,7 @@ class Mesh:
         if self.peers.get(peer.device) is not peer:
             return
         self.peers.pop(peer.device)
+        peer.development.clear()
         self.disclosures.private.pop(peer.device, None)
         entry = self.service.registry.entries.get("relay:" + peer.device)
         if entry:
@@ -288,6 +293,8 @@ class Mesh:
                 if kind == "inventory":
                     if value["revision"] <= peer.revision:
                         raise ProtocolError("Stale inventory revision")
+                    if peer.runtime != value.get("runtime") or "answer" not in value["roles"]:
+                        peer.development.clear()
                     trust = self.disclosures.hosts.get(device)
                     if trust and trust.runtime != value.get("runtime"):
                         self.disclosures.forget_host(device)
@@ -368,6 +375,8 @@ class Mesh:
             live = self.core._request(request["id"])
             session = self.db.execute("""SELECT s.* FROM sessions s JOIN tasks t ON t.session_id=s.id
                                          WHERE t.id=?""", (request["task_id"],)).fetchone()
+            if session and session["fixture_id"] == DEVELOPMENT_FIXTURE:
+                self.disclosures.check_development(peer, request, role)
             if (self.peers.get(peer.device) is not peer or peer.runtime != runtime
                     or peer.pending != request["id"] or future.done()
                     or time.monotonic() - peer.last_inventory > STALE_SECONDS
@@ -399,6 +408,8 @@ class Mesh:
             fields = dict(request_id=request["id"], model=request["model"])
             if managed:
                 item, peer.wake = self.disclosures.begin(peer, request, role, payload)
+                if item.get("development"):
+                    self.disclosures.approve(request["id"], item["scope"], development=True)
                 await peer.wake.wait()
                 current()
                 fields.update(role=role, runtime=runtime)
