@@ -39,6 +39,17 @@ def main(argv=None):
     approve.add_argument("fingerprint")
     revoke = commands.add_parser("revoke-device", help="revoke device and invalidate its outstanding work")
     revoke.add_argument("device")
+    trust = commands.add_parser("trust-host", help="trust this Relay operator and host for synthetic work for 15 minutes")
+    for key in ("device", "fingerprint", "runtime"):
+        trust.add_argument(key)
+    commands.add_parser("host-status", help="inspect the current owner trust decision").add_argument("device")
+    commands.add_parser("untrust-host", help="remove host trust and interrupt managed work").add_argument("device")
+    private = commands.add_parser("pin-private", help="authorize a reviewed answer runtime on this connection")
+    for key in ("device", "fingerprint", "runtime", "host_decision", "report"):
+        private.add_argument(key)
+    approve_private = commands.add_parser("approve-private", help="disclose one exact private answer request")
+    approve_private.add_argument("request_id")
+    approve_private.add_argument("scope")
     pin = commands.add_parser("pin-runtime", help="pin an independently checked synthetic runtime for 15 minutes")
     for key in ("device", "fingerprint", "runtime"):
         pin.add_argument(key)
@@ -134,11 +145,18 @@ def main(argv=None):
                 raise StoreError("The objective must be valid UTF-8.") from None
             validate_objective(objective)
         command_args = {}
+        if args.command == "trust-host":
+            command_args.update(device=args.device, fingerprint=args.fingerprint, runtime=args.runtime)
+        if args.command in ("untrust-host", "host-status"):
+            command_args["device"] = args.device
+        if args.command == "pin-private":
+            command_args.update(device=args.device, fingerprint=args.fingerprint, runtime=args.runtime,
+                                host_decision=args.host_decision, report=args.report)
         if args.command == "pin-runtime":
             command_args.update(device=args.device, fingerprint=args.fingerprint, runtime=args.runtime, role=args.role)
-        if args.command in ("disclosure", "approve-disclosure"):
+        if args.command in ("disclosure", "approve-disclosure", "approve-private"):
             command_args["request_id"] = args.request_id
-        if args.command == "approve-disclosure":
+        if args.command in ("approve-disclosure", "approve-private"):
             command_args["scope"] = args.scope
         if getattr(args, "task_id", None) is not None:
             command_args["task_id"] = args.task_id

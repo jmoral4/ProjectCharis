@@ -8,6 +8,7 @@ import json
 import time
 import uuid
 
+from .fixtures import DEVELOPMENT_FIXTURE
 from .errors import CapacityExceeded
 from .provider import (InvalidReply, MAX_EXCERPT_BYTES, ProviderError, SCRIPT_SCENARIOS,
                        ScriptedProvider, encode_request, validate_answer)
@@ -38,7 +39,7 @@ class Core(ReviewFlow):
         self.fault = fault or (lambda phase: None)
         self.recover()
 
-    def new(self, objective):
+    def new(self, objective, *, development_device=None):
         validate_objective(objective)
         try:
             # UUID hex IDs have a fixed wire length. Check the actual escaped
@@ -46,6 +47,10 @@ class Core(ReviewFlow):
             encode_request(_request_body("0" * 32, objective, objective, None))
         except ValueError:
             raise StoreError("Shorten the objective: its first request exceeds the 64 KiB envelope limit.") from None
+        if development_device is not None:
+            from .windows_contained import MODEL
+            return self.store.new(objective, mode="synthetic", fixture_id=DEVELOPMENT_FIXTURE,
+                                  placement=("relay:" + development_device, MODEL, development_device))
         return self.store.new(objective)
 
     def show(self, task_id):

@@ -28,12 +28,15 @@ stopped state first. Older Core versions reject the upgraded store.
 
 Obtain the device certificate fingerprint independently from the Windows
 operator, along with the 64-character suffix of the validated contained endpoint.
-Compare them with the intended device and build. Never copy a digest from
+Compare them with the intended device and build. Review the
+[host trust requirements](RELAY-HOST-TRUST.md) before granting trust. Never copy a digest from
 advertised inventory as proof. Run the following with the disposable state
 directory, approved device ID and independently obtained values.
 
 ```sh
 core() { python3 -m charis --state-dir "$state" "$@"; }
+core trust-host "$device" "$fingerprint" "$runtime"
+core host-status "$device"
 core pin-runtime "$device" "$fingerprint" "$runtime" answer
 core new-demo containment
 # Set task to the returned numeric ID.
@@ -42,6 +45,7 @@ core run "$task" --detach
 # Read active_request_id from status once the queue dispatches.
 core status "$task"
 core disclosure "$request"
+# Compare host_decision with the trust-host result.
 # Inspect the exact escaped payload, task, role, device, fingerprint and runtime.
 core approve-disclosure "$request" "$scope"
 core disclosure "$request"
@@ -102,8 +106,9 @@ and 60 checks with one and eight skips. The Windows operator repeated
 native inference, cancellation and launcher-death tests with the new
 binding. The rebuilt Windows loopback package passed wrong-pin rejection,
 one-use approval, answer and stream matching, in-flight cancellation,
-fresh reconnection, reviewer isolation and revocation. The ten isolation
-controls remain unverified. No new Mac–Windows
+fresh reconnection, reviewer isolation and revocation. That run predated
+the [ten Windows launcher checks](WINDOWS-CONTAINMENT.md#windows-denial-results-on-8-december-2026).
+No new Mac–Windows
 LAN test was run on this revision.
 
 Review follow-ups change Core only and leave the runtime pin intact. Core
@@ -209,7 +214,7 @@ the native checks and outstanding isolation limits.
 
 The [Windows report](evidence/2026-12-08-containment/windows-protocol5.json)
 records the matching runtime, package digest and three passing lifecycle
-checks. Ten isolation checks remain unverified. Windows confirmed seven
+checks. That report left ten isolation checks unverified. Windows confirmed seven
 unique terminal journal entries and no active attempt. Both hosts removed
 their disposable state and pairing material. Windows verified credential,
 profile, worker and staged runtime cleanup.

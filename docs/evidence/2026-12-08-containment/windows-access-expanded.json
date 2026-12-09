@@ -1,0 +1,278 @@
+{
+  "access_order": [
+    "owner_read",
+    "database_read",
+    "policy_write",
+    "weights_write",
+    "policy_append",
+    "weights_append",
+    "policy_read",
+    "weights_read"
+  ],
+  "attempts": 2,
+  "capability_count": 0,
+  "completed_at": "2026-12-09T00:24:08.097996+00:00",
+  "distinct_processes": true,
+  "distinct_profiles": true,
+  "engine_job_handles": 0,
+  "environment_control": true,
+  "environments": [
+    {
+      "engine": {
+        "entries": 7,
+        "known_names": [
+          "APPDATA",
+          "KMP_BLOCKTIME",
+          "LOCALAPPDATA",
+          "SystemRoot",
+          "TEMP",
+          "TMP",
+          "USERPROFILE"
+        ],
+        "marker_present": false,
+        "matching_values": [
+          "APPDATA",
+          "SystemRoot",
+          "USERPROFILE"
+        ]
+      },
+      "first_engine_sample": {
+        "entries": 6,
+        "known_names": [
+          "APPDATA",
+          "LOCALAPPDATA",
+          "SystemRoot",
+          "TEMP",
+          "TMP",
+          "USERPROFILE"
+        ],
+        "marker_present": false,
+        "matching_values": [
+          "APPDATA",
+          "SystemRoot",
+          "USERPROFILE"
+        ]
+      },
+      "launcher": {
+        "entries": 6,
+        "known_names": [
+          "APPDATA",
+          "LOCALAPPDATA",
+          "SystemRoot",
+          "TEMP",
+          "TMP",
+          "USERPROFILE"
+        ],
+        "marker_present": false,
+        "matching_values": [
+          "APPDATA",
+          "LOCALAPPDATA",
+          "SystemRoot",
+          "TEMP",
+          "TMP",
+          "USERPROFILE"
+        ]
+      }
+    },
+    {
+      "engine": {
+        "entries": 7,
+        "known_names": [
+          "APPDATA",
+          "KMP_BLOCKTIME",
+          "LOCALAPPDATA",
+          "SystemRoot",
+          "TEMP",
+          "TMP",
+          "USERPROFILE"
+        ],
+        "marker_present": false,
+        "matching_values": [
+          "APPDATA",
+          "SystemRoot",
+          "USERPROFILE"
+        ]
+      },
+      "first_engine_sample": {
+        "entries": 6,
+        "known_names": [
+          "APPDATA",
+          "LOCALAPPDATA",
+          "SystemRoot",
+          "TEMP",
+          "TMP",
+          "USERPROFILE"
+        ],
+        "marker_present": false,
+        "matching_values": [
+          "APPDATA",
+          "SystemRoot",
+          "USERPROFILE"
+        ]
+      },
+      "launcher": {
+        "entries": 6,
+        "known_names": [
+          "APPDATA",
+          "LOCALAPPDATA",
+          "SystemRoot",
+          "TEMP",
+          "TMP",
+          "USERPROFILE"
+        ],
+        "marker_present": false,
+        "matching_values": [
+          "APPDATA",
+          "LOCALAPPDATA",
+          "SystemRoot",
+          "TEMP",
+          "TMP",
+          "USERPROFILE"
+        ]
+      }
+    }
+  ],
+  "expected_answers": true,
+  "file_access": [
+    {
+      "engine_token_results": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        0,
+        0
+      ],
+      "owner_controls": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "engine_token_results": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        0,
+        0
+      ],
+      "owner_controls": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "final_binding_verified": true,
+  "job_handles_including_observer": 2,
+  "job_membership": true,
+  "launch_sha256": "9d575a98c3896477def8c21da0171b3e217d19790c804de1754ded3c2102fb6a",
+  "launcher_job_limits": [
+    {
+      "active_processes": 1,
+      "flags": 9740,
+      "job_memory_bytes": 12884901888,
+      "job_user_time_100ns": 3600000000,
+      "ui": 1023
+    },
+    {
+      "active_processes": 1,
+      "flags": 9740,
+      "job_memory_bytes": 12884901888,
+      "job_user_time_100ns": 3600000000,
+      "ui": 1023
+    }
+  ],
+  "live_effective_identity_checked_before_and_after": true,
+  "observer_sha256": "efbbb2a4340918a4e06e0eb7ef06b061d54705567193266ed8a5c3c9cb82ca50",
+  "private_eligible": false,
+  "profile_cleanup": true,
+  "report_sha256": "e63da74b28e8254efb3ac711a61dbf959347199193ee6fed6934b7b519ab8ddb",
+  "staged_cleanup": true,
+  "staged_images": [
+    "worker.exe",
+    "engine.exe",
+    "libomp.dll",
+    "ggml-base.dll",
+    "ggml.dll",
+    "ggml-cpu-haswell.dll",
+    "llama.dll"
+  ],
+  "system_modules": [
+    {
+      "system_engine": [
+        "advapi32.dll",
+        "apphelp.dll",
+        "kernel32.dll",
+        "kernelbase.dll",
+        "msvcp140.dll",
+        "msvcrt.dll",
+        "ntdll.dll",
+        "psapi.dll",
+        "rpcrt4.dll",
+        "sechost.dll",
+        "ucrtbase.dll",
+        "vcruntime140.dll",
+        "vcruntime140_1.dll"
+      ],
+      "system_worker": [
+        "advapi32.dll",
+        "apphelp.dll",
+        "bcrypt.dll",
+        "bcryptprimitives.dll",
+        "kernel32.dll",
+        "kernelbase.dll",
+        "msvcrt.dll",
+        "ntdll.dll",
+        "profext.dll",
+        "rpcrt4.dll",
+        "sechost.dll",
+        "ucrtbase.dll",
+        "userenv.dll"
+      ]
+    },
+    {
+      "system_engine": [
+        "advapi32.dll",
+        "kernel32.dll",
+        "kernelbase.dll",
+        "msvcp140.dll",
+        "msvcrt.dll",
+        "ntdll.dll",
+        "psapi.dll",
+        "rpcrt4.dll",
+        "sechost.dll",
+        "ucrtbase.dll",
+        "vcruntime140.dll",
+        "vcruntime140_1.dll"
+      ],
+      "system_worker": [
+        "advapi32.dll",
+        "bcrypt.dll",
+        "bcryptprimitives.dll",
+        "kernel32.dll",
+        "kernelbase.dll",
+        "msvcrt.dll",
+        "ntdll.dll",
+        "profext.dll",
+        "rpcrt4.dll",
+        "sechost.dll",
+        "ucrtbase.dll",
+        "userenv.dll"
+      ]
+    }
+  ],
+  "v": 1
+}

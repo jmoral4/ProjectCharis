@@ -26,6 +26,17 @@ public struct DesktopView: View {
                     .disabled(!store.connected || store.fixtures.isEmpty || store.busy)
                     .help("New demo chat")
                 }.disabled(store.busy).padding(.horizontal, 20).padding(.bottom, 24)
+                if !store.developmentTargets.isEmpty {
+                    Menu {
+                        ForEach(store.developmentTargets) { target in
+                            Button { store.openDevelopment(target) } label: {
+                                plain("\(target.deviceLabel) · \(target.model)")
+                            }
+                        }
+                    } label: { Label("Development chat", systemImage: "flask") }
+                    .disabled(!store.connected || store.busy)
+                    .padding(.horizontal, 20).padding(.bottom, 18)
+                }
                 Text("CHATS").font(.system(size: 10, weight: .semibold)).tracking(1.5)
                     .foregroundStyle(.secondary).padding(.horizontal, 24)
                 ScrollView {
@@ -87,6 +98,9 @@ public struct DesktopView: View {
                   secondaryButton: .destructive(Text("Confirm")) {
                       Task { await store.confirmCancellation(shown) }
                   })
+        }
+        .sheet(item: $store.developmentTarget) { target in
+            DevelopmentChat(store: store, draft: target)
         }
         .sheet(isPresented: $store.settingsPresented) {
             VStack(alignment: .leading, spacing: 18) {
@@ -212,14 +226,19 @@ public struct DesktopView: View {
                     .disabled(placementLocked)
                 Spacer(minLength: 0)
             }
-            if let provider = store.selectedPlacement, provider.syntheticOnly {
+            if store.isDevelopment {
+                Label(store.developmentActive
+                      ? "Development chat · This Relay sees your messages and last answer. Use non-sensitive data only."
+                      : "Development chat ended · Start a new test to reconnect.",
+                      systemImage: "flask").font(.caption).foregroundStyle(.orange)
+            } else if let provider = store.selectedPlacement, provider.syntheticOnly {
                 plain("Demo only · Roles: \(provider.roleDescription) · Loaded: \(provider.loaded.map { $0 ? "yes" : "no" } ?? "unknown") · Cancellation closes this request; server computation may continue.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
             if let provider = store.selectedPlacement, !provider.ready, let reason = provider.reason {
                 plain("Unavailable · \(reason)").font(.caption).foregroundStyle(.secondary)
             }
-            if let selected = store.selected, selected.parentTaskId == nil {
+            if let selected = store.selected, selected.parentTaskId == nil, !store.isDevelopment {
                 Button(store.review["settings"]["provider"].string == nil ? "Configure reviewer" : "Reviewer settings") {
                     let settings = store.review["settings"]
                     store.reviewerProvider = settings["provider"].string ?? "scripted-b"
@@ -305,7 +324,7 @@ public struct DesktopView: View {
             .background(line.role == "You" ? Color.secondary.opacity(0.055) : .clear, in: RoundedRectangle(cornerRadius: 12))
     }
     private var placementLocked: Bool {
-        store.busy || store.selected?.parentTaskId != nil || ["running", "blocked", "completed", "cancelled"].contains(store.selected?.lifecycleState ?? "") || (store.selected?.queuedCount ?? 0) > 0
+        store.busy || store.isDevelopment || store.selected?.parentTaskId != nil || ["running", "blocked", "completed", "cancelled"].contains(store.selected?.lifecycleState ?? "") || (store.selected?.queuedCount ?? 0) > 0
     }
     private var reviewCard: some View {
         let delegation = store.review["delegation"]
@@ -359,7 +378,7 @@ public struct DesktopView: View {
         VStack(alignment: .leading, spacing: 10) {
             if store.selected?.parentTaskId != nil {
                 Text("Reviewer task · return to the parent to retry, reassign or continue without review.").font(.caption).padding(16)
-            } else if store.selected?.mode == "synthetic" {
+            } else if store.selected?.mode == "synthetic" && !store.isDevelopment {
                 HStack {
                     Label("Bundled demo conversation", systemImage: "flask").font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -395,5 +414,36 @@ public struct DesktopView: View {
     }
     private func statusColor(_ state: String) -> Color {
         if state == "running" { return accent }; if state == "queued" || state == "paused" { return .orange }; return .secondary
+    }
+}
+
+private struct DevelopmentChat: View {
+    @ObservedObject var store: ChatStore
+    @ObservedObject var draft: DevelopmentDraft
+    private var target: ProviderInfo { draft.target }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Development chat", systemImage: "flask").font(.title2.bold())
+            Text(verbatim: displayText(target.deviceLabel + " · " + target.model))
+            Text(verbatim: target.device).font(.caption.monospaced()).textSelection(.enabled)
+            Text("Use non-sensitive data only. Starting this chat trusts this computer to see your messages and last answer for this connection. No further approval prompts.").foregroundStyle(.orange)
+            Text("Compare both SHA-256 values with the Windows host. Paste the 64 hex digits only.").font(.callout)
+            TextField("Relay certificate fingerprint", text: $draft.fingerprint)
+            TextField("Managed runtime digest", text: $draft.runtime)
+            Text("First message").font(.headline)
+            TextEditor(text: $draft.objective).frame(height: 95).border(Color.secondary.opacity(0.3))
+            if let error = store.error { Text(verbatim: displayText(error)).foregroundStyle(.orange) }
+            HStack {
+                Spacer()
+                Button("Cancel") { store.developmentTarget = nil }
+                Button("Trust and start chat") {
+                    Task { await store.startDevelopment(draft) }
+                }.buttonStyle(.borderedProminent)
+                    .disabled(!store.connected || draft.fingerprint.count != 64 || draft.runtime.count != 64
+                              || draft.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }.padding(24).frame(width: 560).textFieldStyle(.roundedBorder)
+            .disabled(store.busy).interactiveDismissDisabled(store.busy)
     }
 }

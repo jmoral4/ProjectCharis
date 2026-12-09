@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import http.client
 import json
+import os
+import runpy
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -48,9 +50,14 @@ def main():
     if args.action != "check":
         if not args.agent.is_file():
             parser.error("Build the agent with python scripts/build-relay.py first")
-        command = [sys.executable, "-I", str(args.agent.resolve())]
+        command = [str(Path(sys.executable).resolve()), "-I", "-S", str(args.agent.absolute())]
         if args.state_dir:
             command.extend(["--state-dir", str(args.state_dir)])
+        if os.name == "nt":
+            builder = runpy.run_path(str(ROOT / "scripts/build-relay.py"))
+            command[0] = builder["interpreter"]()
+            with builder["verified_archive"](args.agent.absolute()):
+                return subprocess.call([*command, args.action, *args.args])
         return subprocess.call([*command, args.action, *args.args])
     check = argparse.ArgumentParser(prog=parser.prog + " check")
     check.add_argument("--port", type=int, default=11434)

@@ -8,7 +8,7 @@ A passed report, paired device or `ready=true` inventory cannot grant private ac
 | Path | Verified | Private use |
 | --- | --- | --- |
 | macOS native CPU engine | [16 native controls](evidence/2026-12-08-containment/macos-security-review.json) at `236b2b9`, including terminal isolation, CPU inference and owner-death cleanup. | Experimental preflight hashes, not immutable runtime binding; no Core provider registered |
-| Windows managed CPU Relay | [Protocol 5 synthetic run](REMOTE-DISCLOSURE.md#combined-macwindows-results) verified bound answers, scoped reviews, replay denial, cancellation, recovery and revocation on the AVX2 desktop. Current production isolation evidence is incomplete. | Bundled synthetic sessions only |
+| Windows managed CPU Relay | [Protocol 5 synthetic run](REMOTE-DISCLOSURE.md#combined-macwindows-results) verified bound answers, scoped reviews, replay denial, cancellation, recovery and revocation on the AVX2 desktop. [Ten launcher checks](WINDOWS-CONTAINMENT.md#windows-denial-results-on-8-december-2026) passed with a separate diagnostic engine. Production dependency review remains open. | Bundled synthetic sessions only |
 | Existing loopback HTTP | Existing synthetic adapter and transport tests | Containment unverified |
 | GPU engines and RTX laptop | Not exercised here | Unverified |
 
@@ -91,7 +91,8 @@ not writable inventory flags or remote assertions.
 
 [Remote disclosure](REMOTE-DISCLOSURE.md) describes the one-use owner flow,
 the Mac CLI and Windows Relay boundary, and the remaining evidence gaps.
-A short-lived operator pin permits only synthetic qualification. Core still
+A separate [host trust decision](RELAY-HOST-TRUST.md), role pin and
+one-use approval permit only synthetic qualification. Core still
 has no approved private runtime or remote attestation.
 
 ## Required before enabling private use

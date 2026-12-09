@@ -4,6 +4,7 @@ import asyncio
 from contextlib import AsyncExitStack
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import sys
@@ -20,6 +21,8 @@ from charis import windows_contained as cpu
 from charis.relay_files import directory, read_json, check
 from tests.service_helpers import MemoryVault
 from scripts.synthetic_disclosure import check_material
+
+builder = runpy.run_path(str(ROOT / "scripts/build-relay.py"))
 
 
 def require(condition, reason):
@@ -39,13 +42,13 @@ async def stop_server(server):
             await asyncio.wait_for(server.wait(), 5)
 
 
-async def smoke(root, store, vault, args):
+async def smoke(root, store, vault, args, *, canary=None):
     # Core runs in process with a disposable test vault. The zipapp uses
     # the current Windows account's Credential Manager in separate processes.
     state = root / "agent"
     agent = root / "charis-relay.pyz"
     shutil.copyfile(ROOT / "relay/dist/charis-relay.pyz", agent)
-    command = [sys.executable, "-I", str(agent), "--state-dir", str(state)]
+    command = [builder["interpreter"](), "-I", "-S", str(agent), "--state-dir", str(state)]
 
     async def run(*argv, data=b"", success=True):
         proc = await asyncio.create_subprocess_exec(*command, *argv, cwd=root,
@@ -92,6 +95,7 @@ async def smoke(root, store, vault, args):
             require(not config.exists(), "Test pairing was not removed")
 
     async with AsyncExitStack() as cleanup:
+        cleanup.enter_context(builder["verified_archive"](agent))
         cleanup.push_async_callback(disconnect)
         cleanup.push_async_callback(mesh.close)
         cleanup.push_async_callback(stop_jobs)
@@ -134,6 +138,7 @@ async def smoke(root, store, vault, args):
             rid, = mesh.disclosures.pending
             scope = command_core("disclosure", request_id=rid)
             require(scope["task_id"] == task and scope["role"] == role and scope["state"] == "pending"
+                    and scope["host_decision"] == trust["host_decision"]
                     and scope["runtime"] == pin and scope["fingerprint"] == joined["fingerprint"]
                     and scope["request_id"] == rid and scope["model"] == args.model
                     and scope["device"] == device and scope["synthetic_only"] is True, "Incorrect disclosure scope")
@@ -154,6 +159,7 @@ async def smoke(root, store, vault, args):
             if args.contained:
                 require(entry["ready"] and entry["context_tokens"] == 8192, "Cold start unavailable")
                 pin = args.contained.removeprefix(cpu.PREFIX)
+                trust = command_core("trust_host", device=device, fingerprint=joined["fingerprint"], runtime=pin)
                 wrong = ("0" if pin[0] != "0" else "1") + pin[1:]
                 command_core("pin_runtime", device=device, fingerprint=joined["fingerprint"],
                              runtime=wrong, role="answer")
@@ -212,6 +218,8 @@ async def smoke(root, store, vault, args):
             require(not any(e["kind"] == "stream" for e in command_core("show", task_id=child)["events"]),
                     "Provisional reviewer JSON leaked")
             print("Reviewer scope and answer verified", flush=True)
+            if canary:
+                await canary(command_core, placement, joined["fingerprint"], pin, until)
         for path in state.iterdir():
             check(path)
         mesh.revoke(device)
@@ -220,7 +228,7 @@ async def smoke(root, store, vault, args):
                           context_tokens=entry["context_tokens"], revoked=True)))
 
 
-if __name__ == "__main__":
+def main(*, canary=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=11434)
     parser.add_argument("--model", required=True)
@@ -237,5 +245,9 @@ if __name__ == "__main__":
         state = directory(Path(temp) / "peer")
         vault = MemoryVault()
         initialize(state, vault)
-        with Store(state) as store:
-            asyncio.run(smoke(Path(temp), store, vault, options))
+        with builder["verified_archive"](ROOT / "relay/dist/charis-relay.pyz"), Store(state) as store:
+            asyncio.run(smoke(Path(temp), store, vault, options, canary=canary))
+
+
+if __name__ == "__main__":
+    main()
