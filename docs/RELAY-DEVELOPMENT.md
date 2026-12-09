@@ -125,6 +125,13 @@ Start Relay in its own terminal:
 py -3 .\charis-relay.pyz serve
 ```
 
+On Windows, look for the blue **C** with two dots in the notification area
+(including the hidden icons arrow). Hover to identify the running Relay.
+This indicates process status, even while reconnecting. Right-click and
+choose **Quit Charis Relay** to stop this instance without removing pairing
+or stopping Desktop or Ollama. An active attempt can be interrupted. If the
+notification area is unavailable, use Ctrl+C in the Relay terminal.
+
 Delete the transferred invitation file after successful pairing. A lost pairing
 response is not silently retried: inspect/revoke the pending device and issue a
 fresh invitation. Revoked identities cannot be reapproved; re-pair with new keys.

@@ -59,6 +59,7 @@ public partial class MainWindow : Window
                 else
                 {
                     var status = await core.Call("desktop_status");
+                    if (IsVisible || quitting) return;
                     if (!(bool)status["working"]! && !(bool)status["listening"]!)
                     {
                         if (activation?.WaitOne(0) == true) RestoreWindow();
@@ -71,15 +72,17 @@ public partial class MainWindow : Window
         };
         Closing += (_, e) =>
         {
+            if (quitting && !exiting && !offline) { e.Cancel = true; return; }
             if (exiting || offline || !timer.IsEnabled) return;
             e.Cancel = true;
             Hide();
         };
-        Closed += (_, _) => { closed = true; timer.Stop(); activation?.Dispose(); core?.Dispose(); };
+        Closed += (_, _) => { closed = true; StopTray(); timer.Stop(); activation?.Dispose(); core?.Dispose(); };
     }
 
     private void Disconnect(Exception ex)
     {
+        StopTray();
         timer.Stop();
         offline = true;
         Connection.Text = "Core disconnected";

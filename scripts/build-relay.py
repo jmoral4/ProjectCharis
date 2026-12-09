@@ -7,7 +7,7 @@ import zipapp
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ("__init__", "relay", "relay_protocol", "relay_files", "wire", "errors", "openssl_tool",
            "certificates", "keyvault", "windows_security", "windows_contained", "local_provider", "provider",
-           "posix_state")
+           "posix_state", "windows_tray")
 
 
 def main():
@@ -16,6 +16,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory)
         (source / "charis").mkdir()
+        shutil.copyfile(ROOT / "charis/relay.png", source / "charis/relay.png")
         for name in MODULES:
             shutil.copyfile(ROOT / "charis" / (name + ".py"), source / "charis" / (name + ".py"))
         (source / "__main__.py").write_text("from charis.relay import main\nraise SystemExit(main())\n")
