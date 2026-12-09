@@ -9,7 +9,7 @@ from .store import Store, StoreError
 from .wire import decode, encode
 from .windows_controls import control
 
-COMMANDS = {"ping", "status", "inventory", "events", "new", "configure", "run",
+COMMANDS = {"ping", "shutdown", "status", "inventory", "events", "new", "configure", "run",
             "ask", "cancel", "resume", "fixtures", "new_demo", "demo_ask", "chat", "retry_queue", "withdraw_queue",
             "configure_reviewer", "clear_reviewer", "review_decision", "devices",
             "approve_device", "revoke_device", "request_status"}
@@ -50,6 +50,8 @@ async def serve(service):
                 break
             sys.stdout.buffer.write(response + b"\n")
             sys.stdout.buffer.flush()
+            if service.stopping:
+                break
     finally:
         service.stopping = True
         inventory.cancel()

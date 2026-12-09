@@ -63,6 +63,19 @@ internal sealed class CoreClient : IDisposable
 
     public Task<JsonNode> Call(string command, object? args = null) => wire.Call(command, args);
 
+    public async Task Shutdown()
+    {
+        var result = await Call("shutdown");
+        if ((bool?)result["stopping"] != true) throw new IOException("Core did not confirm shutdown.");
+        try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
+        catch (TimeoutException)
+        {
+            AbortChild();
+            throw new IOException("Core shutdown timed out. Inspect interrupted work on restart.");
+        }
+        if (child.ExitCode != 0) throw new IOException("Core stopped unexpectedly. Inspect interrupted work on restart.");
+    }
+
     public void Dispose()
     {
         wire.Dispose();

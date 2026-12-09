@@ -7,7 +7,7 @@ import zipapp
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ("__init__", "relay", "relay_protocol", "relay_files", "wire", "errors", "openssl_tool",
            "certificates", "keyvault", "windows_security", "windows_contained", "local_provider", "provider",
-           "posix_state", "macos_menu")
+           "posix_state", "macos_menu", "windows_tray")
 
 
 def main():
@@ -16,9 +16,10 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory)
         (source / "charis").mkdir()
+        for resource in ("relay.png", "macos_menu.js"):
+            shutil.copyfile(ROOT / "charis" / resource, source / "charis" / resource)
         for name in MODULES:
             shutil.copyfile(ROOT / "charis" / (name + ".py"), source / "charis" / (name + ".py"))
-        shutil.copyfile(ROOT / "charis/macos_menu.js", source / "charis/macos_menu.js")
         (source / "__main__.py").write_text("from charis.relay import main\nraise SystemExit(main())\n")
         zipapp.create_archive(source, target, compressed=True)
     print(target)

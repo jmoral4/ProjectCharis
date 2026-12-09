@@ -85,6 +85,7 @@ public partial class MainWindow
                 Chats.IsEnabled = NewChat.IsEnabled = Cancel.IsEnabled = true;
                 ModelButton.IsEnabled = MeshButton.IsEnabled = ReviewButton.IsEnabled = true;
                 UpdateComposer();
+                StartTray();
                 timer.Start();
             }
         }

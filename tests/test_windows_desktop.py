@@ -49,6 +49,19 @@ class WindowsDesktopTests(unittest.TestCase):
         self.assertEqual(Path(result.stdout.strip()), bundle.resolve(strict=True) / "charis" / "__init__.py")
         self.assertTrue((self.state / "core.lock").is_file())
 
+    def test_quit_pauses_work_and_ignores_later_commands(self):
+        bad, created, running, stopped = self.batch(
+            ("shutdown", {"pid": 123}), ("new", {"objective": "Synthetic"}),
+            ("run", {"task_id": 1, "script": "slow"}), ("shutdown", {}),
+            ("new", {"objective": "Must never run"}))
+        self.assertIn("error", bad)
+        self.assertEqual(created["result"], 1)
+        self.assertEqual(running["result"]["state"], "running")
+        self.assertEqual(stopped["result"], {"stopping": True})
+        status, events = self.batch(("status", {}), ("events", {"task_id": 1}))
+        self.assertEqual([row["state"] for row in status["result"]], ["paused"])
+        self.assertNotIn("answered", [event["kind"] for event in events["result"]["events"]])
+
     def test_detach_complete_and_reopen(self):
         self.batch(("new", {"objective": "Scripted test"}), ("run", {"task_id": 1, "script": "slow"}))
         status, history = self.batch(("status", {}), ("events", {"task_id": 1}))

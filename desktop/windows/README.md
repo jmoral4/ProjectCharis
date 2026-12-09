@@ -116,6 +116,13 @@ Reopening the same state while work or a listener is active restores the
 resident WPF window; it does not attach a second client to the child pipes.
 The host and child exit after the hidden window observes no work or listener.
 
+While connected, Desktop and its Core share a green **C** in the Windows
+notification area. Check the hidden icons arrow if needed. Hover for status,
+double-click to reopen, or right-click for **Open Charis** and **Quit Charis
+Desktop and Core**. Quit stops the listener and pauses unfinished work.
+Queued follow-ups may need an explicit retry. Close any open dialog first.
+The separate [Relay](../../docs/RELAY-DEVELOPMENT.md) has its own Quit action.
+
 ## Verification
 
 Run the headless C# state-path, private-channel and transcript contracts from

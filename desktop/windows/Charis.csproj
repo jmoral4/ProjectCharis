@@ -3,12 +3,16 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>Charis.ico</ApplicationIcon>
     <!-- The SDK's GitHub Source Link provider rejects this repo's SHA-256 commit IDs. -->
     <EnableSourceLink>false</EnableSourceLink>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Using Remove="System.Windows.Forms;System.Drawing" />
+    <EmbeddedResource Include="Charis.ico" />
     <None Update="core_bootstrap.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../charis/*.py" Link="charis/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

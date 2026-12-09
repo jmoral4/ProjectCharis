@@ -338,29 +338,44 @@ class Relay:
 
 
 async def supervised(relay, stop_on_eof):
-    if not stop_on_eof and sys.platform != "darwin":
+    if not stop_on_eof and sys.platform not in ("win32", "darwin"):
         return await relay.serve()
     loop = asyncio.get_running_loop()
     stopped = asyncio.Event()
+
+    def request_stop():
+        try:
+            loop.call_soon_threadsafe(stopped.set)
+        except RuntimeError:
+            pass  # The supervisor may close stdin after the loop exits.
+
     def watch():
         try:
             os.read(sys.stdin.fileno(), 1)
         finally:
-            if not loop.is_closed():
-                loop.call_soon_threadsafe(stopped.set)
+            request_stop()
+
     if stop_on_eof:
         threading.Thread(target=watch, daemon=True).start()
+    if sys.platform == "win32":
+        from .windows_tray import RelayTray
+        with RelayTray(request_stop):
+            return await _until_stopped(relay, stopped)
     async with status_item("Relay", stopped):
-        service = asyncio.create_task(relay.serve())
-        waiter = asyncio.create_task(stopped.wait())
-        try:
-            await asyncio.wait((service, waiter), return_when=asyncio.FIRST_COMPLETED)
-            if service.done():
-                await service
-        finally:
-            service.cancel()
-            waiter.cancel()
-            await asyncio.gather(service, waiter, return_exceptions=True)
+        return await _until_stopped(relay, stopped)
+
+
+async def _until_stopped(relay, stopped):
+    service = asyncio.create_task(relay.serve())
+    waiter = asyncio.create_task(stopped.wait())
+    try:
+        await asyncio.wait((service, waiter), return_when=asyncio.FIRST_COMPLETED)
+        if service.done():
+            await service
+    finally:
+        service.cancel()
+        waiter.cancel()
+        await asyncio.gather(service, waiter, return_exceptions=True)
 
 
 def main(argv=None):
