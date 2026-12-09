@@ -13,6 +13,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -74,8 +75,12 @@ def children(kernel):
 def images(kernel, process):
     modules = (W.HMODULE * 512)()
     size = W.DWORD()
-    require(kernel.K32EnumProcessModules(process, modules, C.sizeof(modules), C.byref(size))
-            and 0 < size.value <= C.sizeof(modules), "Invalid process module list")
+    if not kernel.K32EnumProcessModules(process, modules, C.sizeof(modules), C.byref(size)):
+        if C.get_last_error() == 299:  # ERROR_PARTIAL_COPY during loader initialization
+            return []
+        raise RuntimeError("Process module query failed")
+    require(size.value <= C.sizeof(modules) and size.value % C.sizeof(W.HMODULE) == 0,
+            "Invalid process module list")
     paths = []
     buf = C.create_unicode_buffer(32768)
     for module in modules[:size.value // C.sizeof(W.HMODULE)]:
@@ -110,6 +115,175 @@ def token_info(kernel, api, security, process, stack):
     return sid, profile
 
 
+def check_access(controls, observed):
+    require(controls == [0, 0, 0, 0] and observed == [5, 5, 5, 5, 0, 0],
+            "Missing file control, permitted access or unexpected error")
+    return dict(owner_controls=controls, engine_token_results=observed)
+
+
+def file_access(kernel, api, security, engine, runtime):
+    from charis.relay_files import open_database
+    create = kernel.CreateFileW
+    create.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
+    create.restype = W.HANDLE
+
+    def attempt(path, write=False):
+        # OPEN_EXISTING, FILE_WRITE_DATA or FILE_READ_DATA. Never mutate a target.
+        handle = create(str(path), 2 if write else 1, 7, None, 3, 0, None)
+        if handle == W.HANDLE(-1).value:
+            return C.get_last_error()
+        require(kernel.CloseHandle(handle), "File handle cleanup failed")
+        return 0
+
+    with ExitStack() as stack:
+        root = Path(tempfile.gettempdir()) / ("charis-access-" + uuid.uuid4().hex)
+        stack.enter_context(security.parent_handles(root))
+        security.create_directory(root)
+        stack.callback(root.rmdir)
+        host, database = root / "owner", root / "core.sqlite3"
+        for path in (host, root / "policy", root / "model.gguf"):
+            with os.fdopen(security.create_file(path), "wb") as stream:
+                stack.callback(path.unlink)
+                stream.write(b"synthetic")
+            security.verify(path)
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            stack.callback(Path(str(database) + suffix).unlink, missing_ok=True)
+        db = open_database(database)
+        try:
+            db.execute("CREATE TABLE synthetic(id INTEGER PRIMARY KEY)")
+        finally:
+            db.close()
+        security.verify(database)
+
+        def probes(base):
+            return [attempt(host), attempt(database), attempt(base / "policy", True),
+                    attempt(base / "model.gguf", True)]
+
+        controls = probes(root)
+        token = W.HANDLE()
+        require(api.OpenProcessToken(engine, 10, C.byref(token)), "Cannot duplicate engine identity")
+        stack.callback(kernel.CloseHandle, token)
+        api.ImpersonateLoggedOnUser.argtypes = [W.HANDLE]
+        require(api.ImpersonateLoggedOnUser(token), "Cannot apply engine identity")
+        try:
+            observed = probes(runtime) + [attempt(runtime / name) for name in ("policy", "model.gguf")]
+        finally:
+            if not api.RevertToSelf():
+                os._exit(1)
+        require(probes(root) == controls, "Owner control changed")
+        return check_access(controls, observed)
+
+
+MARKER = "CHARIS_OBSERVER_CANARY"
+
+
+def check_environment(raw, expected):
+    require(raw.endswith("\0\0"), "Unterminated environment")
+    rows = raw[:-2].split("\0")
+    matched = sum(f"{k}={v}" in rows for k, v in expected.items())
+    require(len(rows) == len(expected) == matched,
+            f"Unexpected environment block ({len(rows)} entries, {matched} matches, "
+            f"{sum(not row for row in rows)} empty, marker={any(row.startswith(MARKER+'=') for row in rows)})")
+
+
+def environment_summary(raw, expected):
+    require(raw.endswith("\0\0"), "Unterminated environment")
+    rows = raw[:-2].split("\0")
+    known = set(expected) | {"KMP_BLOCKTIME"}
+    names = [row.partition("=")[0] for row in rows]
+    require(all("=" in row and row[0] != "=" for row in rows), "Malformed environment entry")
+    return dict(entries=len(rows), known_names=sorted(name for name in names if name in known),
+                matching_values=sorted(k for k, v in expected.items() if f"{k}={v}" in rows),
+                marker_present=any(name.upper() == MARKER for name in names)
+                or os.environ[MARKER] in raw)
+
+
+def inspect_environment(kernel, process):
+    # Windows x64 PEB and RTL_USER_PROCESS_PARAMETERS. Fail on layout drift.
+    require(C.sizeof(W.HANDLE) == 8, "Requires x64")
+    basic = (C.c_uint64 * 6)()
+    query_process(process, 0, basic)
+    read = kernel.ReadProcessMemory
+    read.argtypes = [W.HANDLE, C.c_void_p, C.c_void_p, C.c_size_t, C.POINTER(C.c_size_t)]
+
+    def fetch(address, size):
+        data = C.create_string_buffer(size)
+        count = C.c_size_t()
+        require(read(process, address, data, size, C.byref(count)) and count.value == size,
+                "Incomplete environment read")
+        return data.raw
+
+    params = int.from_bytes(fetch(basic[1] + 0x20, 8), "little")
+    address = int.from_bytes(fetch(params + 0x80, 8), "little")
+    size = int.from_bytes(fetch(params + 0x3f0, 8), "little")
+    require(4 <= size <= 65536 and size % 2 == 0, "Invalid environment size")
+    return fetch(address, size).decode("utf-16-le")
+
+
+def query_process(process, kind, buffer):
+    query = C.WinDLL("ntdll").NtQueryInformationProcess
+    query.argtypes = [W.HANDLE, W.DWORD, C.c_void_p, W.DWORD, C.POINTER(W.DWORD)]
+    size = W.DWORD()
+    require(query(process, kind, buffer, C.sizeof(buffer), C.byref(size)) == 0
+            and 0 < size.value <= C.sizeof(buffer), "Process query failed")
+    return size.value
+
+
+def inventory(process):
+    # ProcessHandleInformation, x64 PROCESS_HANDLE_SNAPSHOT_INFORMATION.
+    buf = C.create_string_buffer(16 + 4096 * 40)
+    size = query_process(process, 51, buf)
+    count = C.c_uint64.from_buffer(buf).value
+    require(0 < count <= 4096 and size == 16 + count * 40, "Incomplete handle snapshot")
+    return [(C.c_uint64.from_buffer(buf, offset).value, W.DWORD.from_buffer(buf, offset + 28).value)
+            for offset in range(16, size, 40)]
+
+
+def check_limits(flags, active, memory, ticks, ui):
+    require((flags, active, memory, ticks, ui) == (0x260c, 1, 12 << 30, 360 * 10_000_000, 0x3ff),
+            f"Unexpected launcher job policy {flags:#x} {active} {memory} {ticks} {ui}")
+    return dict(flags=flags, active_processes=active, job_memory_bytes=memory,
+                job_user_time_100ns=ticks, ui=ui)
+
+
+def inspect_job(kernel, worker, engine):
+    here = kernel.GetCurrentProcess()
+    kernel.CreateJobObjectW.restype = W.HANDLE
+    kernel.DuplicateHandle.argtypes = [W.HANDLE, W.HANDLE, W.HANDLE, C.POINTER(W.HANDLE),
+                                       W.DWORD, W.BOOL, W.DWORD]
+    query = kernel.QueryInformationJobObject
+    query.argtypes = [W.HANDLE, W.DWORD, C.c_void_p, W.DWORD, C.POINTER(W.DWORD)]
+    with ExitStack() as stack:
+        reference = kernel.CreateJobObjectW(None, None)
+        require(reference, "Missing reference job")
+        stack.callback(kernel.CloseHandle, reference)
+        job_type = dict(inventory(here))[reference]
+        remote, = [h for h, kind in inventory(worker) if kind == job_type]
+        require(all(kind != job_type for _, kind in inventory(engine)), "Engine holds a job")
+        job = W.HANDLE()
+        require(kernel.DuplicateHandle(worker, remote, here, C.byref(job), 4, False, 0),
+                "Cannot acquire query-only job handle")
+        stack.callback(kernel.CloseHandle, job)
+        member = W.BOOL()
+        require(kernel.IsProcessInJob(engine, job, C.byref(member)) and member.value,
+                "Engine outside launcher's job")
+        limits = C.create_string_buffer(144)  # x64 JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        ui = W.DWORD()
+        for kind, buf in ((9, limits), (4, ui)):
+            size = W.DWORD()
+            require(query(job, kind, C.byref(buf), C.sizeof(buf), C.byref(size))
+                    and size.value == C.sizeof(buf), "Incomplete job policy")
+        info = (W.DWORD * 14)()
+        basic = C.WinDLL("ntdll").NtQueryObject
+        basic.argtypes = [W.HANDLE, W.DWORD, C.c_void_p, W.DWORD, C.POINTER(W.DWORD)]
+        require(dict(inventory(worker)).get(remote) == job_type
+                and basic(job, 0, info, C.sizeof(info), C.byref(size)) == 0
+                and size.value == C.sizeof(info) and info[2] == 2, "Unexpected job handle count")
+        return check_limits(W.DWORD.from_buffer(limits, 16).value, W.DWORD.from_buffer(limits, 40).value,
+                            C.c_uint64.from_buffer(limits, 120).value,
+                            C.c_uint64.from_buffer(limits, 8).value, ui.value)
+
+
 def observe(cpu, adapter, pool, value):
     from charis import windows_security as security
     api, kernel = security.api()
@@ -138,7 +312,7 @@ def observe(cpu, adapter, pool, value):
         deadline = time.monotonic() + 85
         with ExitStack() as stack:
             while not future.done() and time.monotonic() < deadline:
-                time.sleep(.15)
+                time.sleep(.025)
                 tree = children(kernel)
                 parents = tree.get((os.getpid(), "worker.exe"), [])
                 if not parents:
@@ -154,13 +328,14 @@ def observe(cpu, adapter, pool, value):
                 raise RuntimeError("Missed engine startup")
             handles = []
             for pid in (worker, engine):
-                handle = kernel.OpenProcess(0x100000 | 0x400 | 0x10, False, pid)
+                handle = kernel.OpenProcess(0x100000 | 0x400 | 0x10 | (0x40 if pid == worker else 0), False, pid)
                 require(handle, "Cannot inspect native process")
                 stack.callback(kernel.CloseHandle, handle)
                 handles.append(handle)
             job = W.BOOL()
             require(kernel.IsProcessInJob(handles[1], None, C.byref(job)) and job.value, "Missing job")
             sid, profile = token_info(kernel, api, security, handles[1], stack)
+            early = environment_summary(inspect_environment(kernel, handles[1]), cpu.environment())
             while not future.done() and time.monotonic() < deadline:
                 ready, libraries = check_images(images(kernel, handles[1]), adapter.runtime,
                                                 {"engine.exe", *cpu.LIBRARIES}, system)
@@ -171,6 +346,9 @@ def observe(cpu, adapter, pool, value):
                 raise RuntimeError("Missing staged engine libraries")
             ready, launcher = check_images(images(kernel, handles[0]), adapter.runtime, {"worker.exe"}, system)
             require(ready, "Unexpected launcher")
+            limits = inspect_job(kernel, *handles)
+            env = [environment_summary(inspect_environment(kernel, h), cpu.environment()) for h in handles]
+            access = file_access(kernel, api, security, handles[1], adapter.runtime)
             reply = json.loads(future.result(timeout=max(1, deadline - time.monotonic())))
             require(reply["request_id"] == rid and reply["op"] == "answer", "Wrong attempt")
             require(all(kernel.WaitForSingleObject(h, 1000) == 0 for h in handles), "Process remained")
@@ -182,7 +360,8 @@ def observe(cpu, adapter, pool, value):
             raise RuntimeError("Profile mapping remained")
         require(not (Path(os.environ["LOCALAPPDATA"]) / "Packages" / profile).exists(), "Profile remained")
         return dict(worker=worker, engine=engine, sid=sid, profile=profile, answer=reply["text"].strip(),
-                    system_engine=libraries, system_worker=launcher)
+                    system_engine=libraries, system_worker=launcher, limits=limits, environments=env,
+                    access=access, early=early)
     finally:
         cancel.set()
 
@@ -197,21 +376,42 @@ def run():
     report = ROOT / "docs/evidence/2026-12-08-containment/windows-bound.json"
     raw = report.read_bytes()
     pin = json.loads(raw)["binding"]["launch_sha256"]
+    from charis import windows_security as security
+    _, kernel = security.api()
+    require(MARKER not in os.environ, "Canary already set")
+    os.environ[MARKER] = uuid.uuid4().hex
+    control_env = dict(cpu.environment(), **{MARKER: os.environ[MARKER]})
+    with subprocess.Popen([sys.executable, "-I", "-S", "-c",
+                           "import sys; sys.stdin.read(1)"],
+                          env=control_env, stdin=-1, stdout=-1) as control:
+        try:
+            check_environment(inspect_environment(kernel, int(control._handle)), control_env)
+        finally:
+            control.kill()
+            control.wait(timeout=5)
     with cpu.managed(DIST / "containment", args.model, cpu.PREFIX + pin) as adapter:
         with ThreadPoolExecutor(max_workers=1) as pool:
             attempts = [observe(cpu, adapter, pool, value) for value in ("7319", "42")]
         check_attempts(attempts)
+        with adapter.verified(None):
+            pass
     require(not adapter.runtime.exists(), "Staging remained")
     result = dict(v=1, private_eligible=False, launch_sha256=pin, report_sha256=hashlib.sha256(raw).hexdigest(),
                   observer_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   completed_at=datetime.now(timezone.utc).isoformat(), attempts=2, distinct_processes=True,
                   distinct_profiles=True, capability_count=0, job_membership=True, profile_cleanup=True,
                   staged_cleanup=True, expected_answers=True, staged_images=["worker.exe", "engine.exe", *cpu.LIBRARIES],
+                  environment_control=True,
+                  environments=[dict(launcher=a["environments"][0], engine=a["environments"][1],
+                                     first_engine_sample=a["early"]) for a in attempts],
+                  job_handles_including_observer=2, engine_job_handles=0,
+                  file_access=[a["access"] for a in attempts], final_binding_verified=True,
+                  launcher_job_limits=[a["limits"] for a in attempts],
                   system_modules=[{k: v for k, v in a.items() if k.startswith("system_")} for a in attempts])
     with args.report.open("x", encoding="utf-8", newline="\n") as out:
         json.dump(result, out, indent=2, sort_keys=True)
         out.write("\n")
-    print("Two isolated production observations completed")
+    print("Two production samples recorded. Review environment differences separately.")
 
 
 if __name__ == "__main__":
