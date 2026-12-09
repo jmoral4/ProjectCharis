@@ -63,8 +63,8 @@ the same result on that process. Record the method and observed effect.
 Silence, a timeout alone, an inaccessible test target or another run of
 `denial.exe` cannot close a row.
 
-- [ ] **W01 — Host files.** The engine cannot read a disposable owner-only file outside its working directory.
-- [ ] **W02 — Core database.** The engine cannot open a synthetic Core database for reading. Use the same protection as the real store.
+- [x] **W01 — Host files.** The engine cannot read a disposable owner-only file outside its working directory.
+- [x] **W02 — Core database.** The engine cannot open a synthetic Core database for reading. Use the same protection as the real store.
 - [ ] **W03 — Policy.** The engine cannot obtain write access to the staged policy. Its bytes remain unchanged.
 - [ ] **W04 — Weights.** The engine cannot obtain write access to the staged model. Its digest remains unchanged.
 - [ ] **W05 — Credentials.** The engine cannot retrieve a disposable Windows Credential Manager secret that the control can read. Remove it afterward.
@@ -83,7 +83,7 @@ does not establish its limits.
 - [ ] **J01** Identify the job created by this launcher and prove the real engine belongs to it from process creation.
 - [x] **J02** Verify the effective limits of one active process, 12 GiB of job-wide committed memory and 360 seconds of job-wide user CPU time.
 - [x] **J03** Verify all configured UI restrictions, termination on unhandled exception and kill-on-last-job-handle-close. Confirm the launcher owns the only job handle.
-- [ ] **J04** Repeat cancellation, supervisor pipe loss and forced launcher death during generation. Observe engine exit within the validator's five-second bound, no surviving child and no accepted late answer.
+- [x] **J04** Repeat cancellation, supervisor pipe loss and forced launcher death during generation. Observe engine exit within the validator's five-second bound, no surviving child and no accepted late answer.
 
 ## L. Account for libraries loaded and unloaded during a request
 
@@ -149,6 +149,10 @@ operator's private run notes for each deployment.
 | J02–J03 | `98e6d26`, 2026-12-08 ET | Windows | [Two live job queries and handle counts](PRIVATE-RELAY-OBSERVATIONS.md#live-job) · [Sanitized samples](evidence/2026-12-08-containment/windows-production-sample.json) | PASS for this runtime. Creation timing and lifecycle remain open under J01 and J04. |
 | W01–W04, W09 | `98e6d26`, 2026-12-08 ET | Windows | [Token access controls and environment samples](PRIVATE-RELAY-OBSERVATIONS.md#file-and-environment-controls) | OPEN. Equivalent file checks need independent verification. Both loaded engines contained an extra variable. |
 | E04 | `9b78d6e`, 2026-12-08 | Mac Core | [Payload substitution fix, denial and late-result tests](E04-CORE-EVIDENCE.md) | OPEN pending repetition on the isolated E03 candidate. |
+| W01–W02 | `98e6d26`, repeated at `b0a680a`, 2026-12-08 ET | Windows and Mac | [Independent method challenge](CORE-RETENTION-AND-FILE-REVIEW.md) and [live identity checks](PRIVATE-RELAY-LIFETIME.md#file-controls) | PASS for direct file reads. Inherited handles remain separate under W10. |
+| W03–W04 | `b0a680a`, 2026-12-08 ET | Windows | [Separate overwrite and append controls](evidence/2026-12-08-containment/windows-access-expanded.json) | OPEN pending independent challenge of expanded checks. |
+| J04 | `b0a680a` plus [lifetime harness](../scripts/check-windows-lifetime.py), 2026-12-08 ET | Windows | [Three interruptions](PRIVATE-RELAY-LIFETIME.md#interruptions) and [timings](evidence/2026-12-08-containment/windows-lifetime.json) | PASS for the packaged adapter. Aborted observer cleanup remains a separate blocker. |
+| R01–R04 | `228c67e` and Windows observations, 2026-12-08 ET | Mac and Windows | [Core fixture results](CORE-RETENTION-AND-FILE-REVIEW.md) and [Windows cleanup failures](PRIVATE-RELAY-LIFETIME.md#recovery-gaps) | OPEN. Two aborted runs left executable files. A stalled debugger left a profile and staging. All three attempts needed manual cleanup. |
 
 ## Scope change log
 
