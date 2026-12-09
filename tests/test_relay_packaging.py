@@ -13,7 +13,7 @@ class RelayPackagingTests(unittest.TestCase):
         subprocess.run([sys.executable, "scripts/build-relay.py"], cwd=ROOT, capture_output=True, check=True)
         archive = ROOT / "relay/dist/charis-relay.pyz"
         with zipfile.ZipFile(archive) as file:
-            for resource in ("windows_tray.py", "relay.png"):
+            for resource in ("windows_tray.py", "relay.png", "macos_menu.py", "macos_menu.js"):
                 self.assertEqual(file.read("charis/" + resource), (ROOT / "charis" / resource).read_bytes())
             for name in ("core", "store", "client"):
                 self.assertNotIn("charis/" + name + ".py", file.namelist())

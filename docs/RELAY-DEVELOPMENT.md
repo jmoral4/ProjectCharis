@@ -33,6 +33,8 @@ development Mac:
 
 Copy `relay/dist/charis-relay.pyz` to the remote machine and run it using Python.
 The zipapp excludes Core, the owner client and the Core database implementation.
+On macOS, Relay shows an antenna in the [menu bar](DESKTOP-DEVELOPMENT.md#macos-menu-bar)
+while serving. Right-click it and choose **Quit Charis Relay** to stop without unpairing.
 The default HTTP path never installs a service, downloads weights or starts an inference engine.
 Record the transferred artifact's SHA-256 and certificate tool version
 (`/usr/bin/openssl version` on macOS) in the remote

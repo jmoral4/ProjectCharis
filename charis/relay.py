@@ -18,6 +18,7 @@ from .certificates import context, fingerprint, request_key
 from .errors import StoreError
 from .keyvault import KeyVault
 from .local_provider import LocalProvider
+from .macos_menu import status_item
 from .provider import ProviderError, OutputLimitExceeded
 from .relay_files import lock, open_database, read_json, save_json
 from .relay_protocol import (HEARTBEAT_SECONDS, WORK_ROLES, Sender, envelope_role, message,
@@ -337,7 +338,7 @@ class Relay:
 
 
 async def supervised(relay, stop_on_eof):
-    if not stop_on_eof and os.name != "nt":
+    if not stop_on_eof and sys.platform not in ("win32", "darwin"):
         return await relay.serve()
     loop = asyncio.get_running_loop()
     stopped = asyncio.Event()
@@ -356,11 +357,12 @@ async def supervised(relay, stop_on_eof):
 
     if stop_on_eof:
         threading.Thread(target=watch, daemon=True).start()
-    if os.name == "nt":
+    if sys.platform == "win32":
         from .windows_tray import RelayTray
         with RelayTray(request_stop):
             return await _until_stopped(relay, stopped)
-    return await _until_stopped(relay, stopped)
+    async with status_item("Relay", stopped):
+        return await _until_stopped(relay, stopped)
 
 
 async def _until_stopped(relay, stopped):
