@@ -1,10 +1,10 @@
 # Charis MVP implementation plan
 
-**Containment update — 8 December 2026:** Native CPU confinement now passes on
-macOS and Windows, and the managed Windows adapter passes real Mac–Windows
-synthetic routing, cancellation, queue recovery, review and revocation. Core
-private-use authorization and disclosure grants remain open. See
-[containment readiness and evidence](CONTAINMENT-STATUS.md); private gates stay closed.
+**Current priority, 8 December 2026.** [Interactive model testing](INTERACTIVE-MVP.md)
+is the next milestone. Use the app with a trusted Windows CPU Relay to find
+breakages, escapes and usability problems. The [private release checklist](PRIVATE-RELAY-CHECKLIST.md)
+remains a production hardening backlog. Earlier milestone notes below describe
+the original plan and its historical validation.
 
 **7 December 2026 · Distributed MVP · macOS host first**
 

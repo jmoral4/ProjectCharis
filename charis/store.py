@@ -182,7 +182,7 @@ class Store:
             for statement in statements:
                 self.connection.execute(statement)
 
-    def new(self, objective, *, _before_commit=None, mode="regular", fixture_id=None):
+    def new(self, objective, *, _before_commit=None, mode="regular", fixture_id=None, placement=None):
         """Atomically create a task, event and audit entry; return the host-assigned ID.
 
         _before_commit is an internal test seam, never a CLI/configuration option.
@@ -194,6 +194,9 @@ class Store:
                 "INSERT INTO sessions (owner, history_cursor, title, mode, fixture_id) VALUES (?, 0, ?, ?, ?)",
                 (owner_id(), objective.strip().splitlines()[0][:80], mode, fixture_id),
             ).lastrowid
+            if placement is not None:
+                self.connection.execute("UPDATE sessions SET provider=?,model=?,device=? WHERE id=?",
+                                        (*placement, session_id))
             task_id = self.connection.execute(
                 "INSERT INTO tasks (session_id, objective, state, revision) VALUES (?, ?, 'ready', 1)",
                 (session_id, objective),

@@ -12,6 +12,7 @@ import threading
 import unittest
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+from charis.disclosure import Disclosures
 from charis.errors import StoreError
 from charis.local_provider import LocalProvider
 from charis.mesh import Mesh, PairingSlots
@@ -45,6 +46,9 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         mesh.db.execute("CREATE TABLE devices(id, fingerprint, state)")
         mesh.db.execute("INSERT INTO devices VALUES(?,?,'approved')", (RID, hashlib.sha256(b"cert").hexdigest()))
         mesh.service = Mock()
+        mesh.core = mesh.service.core
+        mesh.disclosures = Disclosures(mesh)
+        mesh.disclosures.private[RID] = object()
         stream = writer()
         stream.get_extra_info.return_value.getpeercert.return_value = b"cert"
         reader = asyncio.StreamReader()
@@ -55,6 +59,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         frames = [decode(call.args[0][4:]) for call in stream.write.call_args_list]
         self.assertEqual(frames, [message("welcome", device=RID), message("pong")])
         self.assertFalse(mesh.device_slots)
+        self.assertNotIn(RID, mesh.disclosures.private)
 
     def test_bootstrap_limits_outlive_socket_and_expire(self):
         slots = PairingSlots()

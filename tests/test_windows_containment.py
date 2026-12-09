@@ -1,5 +1,6 @@
-"""Historical classification and optional confined MSVC lifecycle fixture; no model or network."""
+"""Denial classification and optional MSVC fixtures. No model or LAN required."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import runpy
@@ -54,6 +55,50 @@ class WindowsContainmentTests(unittest.TestCase):
     def test_missing_container_cannot_pass(self):
         self.worker.pop("container")
         self.assertNotIn("pass", self.classify().values())
+
+    def test_missing_control_identity_cannot_pass(self):
+        self.control.pop("container")
+        self.assertEqual(set(self.classify().values()), {"unverified"})
+
+    def test_diagnostic_record_is_exact(self):
+        raw = json.dumps(self.worker)
+        parse = module["parse_observation"]
+        self.assertEqual(parse(raw), self.worker)
+        for bad in (raw[:-1] + ', "container": 1}', "[]", "{}", raw + raw,
+                    json.dumps(dict(self.worker, unexpected=0)),
+                    json.dumps(dict(self.worker, container=True)),
+                    json.dumps(dict(self.worker, credentials=-1))):
+            with self.assertRaises(ValueError):
+                parse(bad)
+
+    def test_peer_requires_explicit_private_ipv4_and_port(self):
+        parse = module["lan_peer"]
+        self.assertEqual(parse("10.0.0.2:4321"), ("10.0.0.2", 4321))
+        for bad in ("localhost:80", "127.0.0.1:22", "8.8.8.8:443", "10.0.0.2:65536",
+                    "10.0.0.2:0", "10.0.0.2", "169.254.169.254:80"):
+            with self.assertRaises(ValueError):
+                parse(bad)
+
+    def test_existing_report_prevents_execution(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cpu, "inspect") as inspect:
+            path = Path(tmp) / "previous.json"
+            path.write_bytes(b"previous")
+            with self.assertRaises(FileExistsError):
+                module["validate_adapter"](type("Args", (), {"report": path})())
+            inspect.assert_not_called()
+            self.assertEqual(path.read_bytes(), b"previous")
+
+    @unittest.skipUnless(os.name == "nt", "Windows startup handles")
+    def test_stalled_control_killed_before_reading_output(self):
+        with patch.object(subprocess, "Popen") as launch, patch.object(cpu, "environment", return_value={}):
+            host = launch.return_value.__enter__.return_value
+            host.wait.side_effect = [subprocess.TimeoutExpired("fixture", 60), 1]
+            host.poll.return_value = None
+            with self.assertRaises(subprocess.TimeoutExpired):
+                module["observe"](ROOT, None, b"fixture", [])
+            host.kill.assert_called_once_with()
+            host.stdout.read.assert_not_called()
+            self.assertEqual(host.wait.call_count, 2)
 
     def test_instruction_tokenization_contract(self):
         windows = os.name == "nt"

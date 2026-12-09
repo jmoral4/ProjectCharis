@@ -1,4 +1,5 @@
 import importlib.util
+from contextlib import nullcontext
 import hashlib
 import io
 import json
@@ -67,9 +68,12 @@ class LauncherTests(unittest.TestCase):
             agent.touch()
             args = ["--state-dir", "test state", "join", "--label", "RTX desktop"]
             with patch.object(sys, "argv", [str(script), "--agent", str(agent), *args]), \
+                    patch.object(launcher.runpy, "run_path", return_value={
+                        "verified_archive": lambda path: nullcontext(),
+                        "interpreter": lambda: str(Path(sys.executable).resolve())}), \
                     patch.object(launcher.subprocess, "call", return_value=7) as run:
                 self.assertEqual(launcher.main(), 7)
-                run.assert_called_once_with([sys.executable, "-I", str(agent.resolve()), *args])
+                run.assert_called_once_with([str(Path(sys.executable).resolve()), "-I", "-S", str(agent.absolute()), *args])
 
     def test_missing_package_fails_before_join(self):
         with tempfile.TemporaryDirectory() as directory:

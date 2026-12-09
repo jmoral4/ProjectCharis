@@ -168,6 +168,18 @@ sys.stdout.buffer.write(bytes([172]))
                 adapter.endpoint = cpu.PREFIX + cpu.fingerprint(cpu.binding(files))
                 with adapter.verified(None):
                     pass
+                host = {"kind": "windows-zipapp-v1", "archive_sha256": PIN, "python_sha256": PIN,
+                        "python_dll_sha256": PIN}
+                source = adapter.endpoint
+                with patch.object(cpu, "host_binding", return_value=host), patch.object(cpu.subprocess, "Popen") as start:
+                    with self.assertRaises(ProviderError), adapter.verified(None):
+                        self.fail("source-only pin accepted for a package")
+                    adapter.endpoint = cpu.PREFIX + cpu.fingerprint(cpu.binding(files))
+                    for key in host:
+                        with patch.dict(host, {key: "changed"}), self.assertRaises(ProviderError), adapter.verified(None):
+                            self.fail("changed host image accepted")
+                    start.assert_not_called()
+                adapter.endpoint = source
                 unexpected = adapter.runtime / "unexpected.txt"
                 unexpected.touch()
                 with self.assertRaisesRegex(ProviderError, "inventory"), adapter.verified(None):

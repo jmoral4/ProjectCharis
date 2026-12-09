@@ -11,6 +11,7 @@ import sqlite3
 import struct
 import threading
 
+from .fixtures import DEVELOPMENT_FIXTURE
 from .core import Core
 from .ipc import (IO_TIMEOUT, MAX_COMMAND_BYTES, MAX_RESPONSE_BYTES, PROTOCOL_VERSION,
                   ProtocolError, check_socket, decode, encode, frame, require_owner, require_owner_transport, socket_path)
@@ -44,6 +45,7 @@ def validate_command(message):
         "request_status": ({"request_id"}, {"request_id"}),
         "inventory": (set(), {"refresh"}), "fixtures": (set(), set()),
         "new_demo": ({"fixture_id"}, {"fixture_id"}),
+        "development_ask": ({"task_id", "question"}, {"task_id", "question"}),
         "demo_ask": ({"task_id", "question_index"}, {"task_id", "question_index", "script"}),
         "configure": ({"task_id", "provider", "model", "device"}, {"task_id", "provider", "model", "device"}),
         "chat": ({"task_id"}, {"task_id"}),
@@ -57,7 +59,13 @@ def validate_command(message):
         "configure_reviewer": ({"task_id", "provider", "model", "device"}, {"task_id", "provider", "model", "device", "material"}),
         "review_decision": ({"task_id", "delegation_id", "revision", "decision"}, {"task_id", "delegation_id", "revision", "decision", "provider", "model", "device"}),
     }
-    for name, keys in (("pin_runtime", {"device", "fingerprint", "runtime", "role"}),
+    for name, keys in (("new_development", {"device", "model", "fingerprint", "runtime", "objective", "store_id"}),
+                       ("trust_host", {"device", "fingerprint", "runtime"}),
+                       ("pin_private", {"device", "fingerprint", "runtime", "host_decision", "report"}),
+                       ("approve_private", {"request_id", "scope"}),
+                       ("host_status", {"device"}),
+                       ("untrust_host", {"device"}),
+                       ("pin_runtime", {"device", "fingerprint", "runtime", "role"}),
                        ("disclosure", {"request_id"}), ("approve_disclosure", {"request_id", "scope"})):
         fields[name] = (keys, keys)
     if command not in fields or not fields[command][0] <= set(args) <= fields[command][1]:
@@ -76,11 +84,16 @@ def validate_command(message):
     for key in ("provider", "model", "device", "fixture_id"):
         if key in args and (type(args[key]) is not str or not re.fullmatch(r"[^\x00-\x1f\x7f]{1,256}", args[key])):
             raise ProtocolError("Invalid placement or fixture identifier.")
+    if "store_id" in args and (type(args["store_id"]) is not str or not re.fullmatch("[0-9a-f]{32}", args["store_id"])):
+        raise ProtocolError("Invalid development workspace")
     if "request_id" in args and (type(args["request_id"]) is not str or not re.fullmatch(r"[0-9a-f]{32}", args["request_id"])):
         raise ProtocolError("Invalid request ID.")
     if "fingerprint" in args and (type(args["fingerprint"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", args["fingerprint"])):
         raise ProtocolError("Invalid certificate fingerprint.")
-    for field in ("runtime", "scope"):
+    if "host_decision" in args and (type(args["host_decision"]) is not str
+                                    or not re.fullmatch("[0-9a-f]{32}", args["host_decision"])):
+        raise ProtocolError("Invalid host trust decision")
+    for field in ("runtime", "scope", "report"):
         if field in args and (type(args[field]) is not str or not re.fullmatch("[0-9a-f]{64}", args[field])):
             raise ProtocolError("Invalid disclosure digest")
     if "role" in args and args["role"] not in ("answer", "reviewer"):
@@ -150,13 +163,29 @@ class CoreService:
         if role is None:
             role = ("reviewer" if chat["task"]["parent_task_id"] is not None
                     else "main" if chat["review"]["settings"] is not None else "answer")
-        entry = self.registry.resolve(placement["provider"], placement["model"], placement["device"],
-                                      chat["session"]["mode"], role=role, require_ready=require_ready)
-        if require_ready and placement["provider"].startswith("relay:") and placement["model"] == MANAGED_MODEL:
+        mode = chat["session"]["mode"]
+        managed = (placement["provider"] == "relay:" + placement["device"]
+                   and placement["model"] == MANAGED_MODEL)
+
+        if chat["session"]["fixture_id"] == DEVELOPMENT_FIXTURE:
+            if mode != "synthetic" or not managed or role != "answer" or placement["device"] != chat["session"]["device"]:
+                raise StoreError("Development chats are locked to their original answer model")
+            self.mesh.disclosures.check_development(self.mesh.peers.get(placement["device"]),
+                {**placement, "task_id": chat["task"]["id"]}, role)
+            return self.registry.resolve(placement["provider"], placement["model"], placement["device"],
+                                         mode, role=role, require_ready=require_ready)
+
+        def check_managed():
             peer = self.mesh.peers.get(placement["device"])
             if peer is None:
                 raise PlacementUnavailable("Managed Relay disconnected")
-            self.mesh.disclosures.check(peer, placement, role)
+            self.mesh.disclosures.check(peer, placement, role, mode=mode)
+
+        entry = self.registry.resolve(placement["provider"], placement["model"], placement["device"],
+                                      mode, role=role, require_ready=require_ready,
+                                      private_check=check_managed if managed else None)
+        if require_ready and managed and mode == "synthetic":
+            check_managed()
         return entry
 
     def dispatch(self, command, args):
@@ -172,6 +201,16 @@ class CoreService:
             return {"stopping": True}
         if command == "inventory":
             return self.registry.inventory()
+        if command == "trust_host":
+            return self.mesh.disclosures.trust_host(**args)
+        if command == "host_status":
+            return self.mesh.disclosures.host_status(**args)
+        if command == "untrust_host":
+            return self.mesh.untrust_host(**args)
+        if command == "pin_private":
+            return self.mesh.disclosures.pin_private(**args)
+        if command == "approve_private":
+            return self.mesh.disclosures.approve(**args, private=True)
         if command == "pin_runtime":
             return self.mesh.disclosures.pin(**args)
         if command == "disclosure":
@@ -188,6 +227,15 @@ class CoreService:
             return self.mesh.revoke(args["device"])
         if command == "fixtures":
             return [{"id": key, **value} for key, value in SYNTHETIC_FIXTURES.items()]
+        if command == "new_development":
+            if args["store_id"] != self.dispatch("ping", {})["store_id"]:
+                raise StoreError("Development workspace changed")
+            if args["model"] != MANAGED_MODEL:
+                raise StoreError("Unsupported development model")
+            device = args["device"]
+            self.registry.resolve("relay:" + device, MANAGED_MODEL, device, "synthetic",
+                                  role="answer", require_ready=True)
+            return self.mesh.disclosures.start_development(device, args["fingerprint"], args["runtime"], args["objective"])
         if command == "new_demo":
             fixture = SYNTHETIC_FIXTURES.get(args["fixture_id"])
             if fixture is None:
@@ -231,6 +279,8 @@ class CoreService:
                 raise StoreError("This review continuation belongs to an older turn")
             current_provider = self.core.chat(row["task_id"])["session"]["provider"]
             return self.enqueue(row["task_id"], row["command"], row["question"], bool(row["new_turn"]), (row["script"] if current_provider in ("scripted", "scripted-b") else None), retry=True, retry_of=row["id"])
+        if command == "development_ask":
+            return self.enqueue(args["task_id"], "ask", args["question"], False, None, development=True)
         if command == "demo_ask":
             session = self.core.chat(args["task_id"])["session"]
             fixture = SYNTHETIC_FIXTURES.get(session["fixture_id"])
@@ -242,6 +292,9 @@ class CoreService:
             return self.enqueue(task_id, command, args.get("question"), args.get("new_turn", False), args.get("script"))
         if command == "cancel":
             result = self.core.cancel(args["task_id"])
+            peer = self.mesh.peers.get(result["device"])
+            if peer:
+                peer.development.pop(args["task_id"], None)
             self.pump()
             return result
         if command == "new":
@@ -249,7 +302,14 @@ class CoreService:
         if command == "show":
             return self.core.show(args["task_id"])
         if command == "chat":
-            return self.core.chat(args["task_id"])
+            chat = self.core.chat(args["task_id"])
+            if chat["session"]["fixture_id"] == DEVELOPMENT_FIXTURE:
+                try:
+                    self.resolve_placement(chat, chat["session"])
+                    chat["development_active"] = True
+                except StoreError:
+                    chat["development_active"] = False
+            return chat
         if command == "queue_status":
             return self.core.queue_status(args["queue_id"])
         if command == "status":
@@ -260,10 +320,12 @@ class CoreService:
             return self.core.request_status(args["request_id"])
         raise ProtocolError("Unknown owner command.")
 
-    def enqueue(self, task_id, command, question, new_turn, script, *, retry=False, retry_of=None):
+    def enqueue(self, task_id, command, question, new_turn, script, *, retry=False, retry_of=None, development=False):
         chat = self.core.chat(task_id)
         session = chat["session"]
-        if session["mode"] == "synthetic" and command == "ask":
+        if command == "ask" and not retry and development != (session["fixture_id"] == DEVELOPMENT_FIXTURE):
+            raise StoreError("Use the matching chat composer for this task")
+        if session["mode"] == "synthetic" and session["fixture_id"] != DEVELOPMENT_FIXTURE and command == "ask":
             fixture = SYNTHETIC_FIXTURES.get(session["fixture_id"])
             if not retry or fixture is None or question not in fixture["questions"]:
                 raise StoreError("Demo chats accept only bundled follow-ups.")

@@ -221,7 +221,54 @@ struct ProjectionChecks {
         let accepted = await transport.count("cancel")
         try expect(accepted == 1, "Current confirmation failed to cancel the selected chat")
     }
+    @MainActor static func developmentFixture() async throws {
+        guard let state = readLine(), let fingerprint = readLine() else { throw CoreError("Missing fixture") }
+        let store = ChatStore(stateDirectory: state)
+        await store.refresh()
+        guard store.developmentTargets.count == 1, let target = store.developmentTargets.first else {
+            throw CoreError("Expected one managed development fixture")
+        }
+        store.draft = "UNRELATED_DRAFT"
+        store.openDevelopment(target)
+        guard let draft = store.developmentTarget else { throw CoreError("No development draft") }
+        try expect(draft.objective.isEmpty, "A previous draft was imported")
+        draft.objective = "Synthetic test. Name a moon."
+        draft.fingerprint = fingerprint
+        draft.runtime = String(repeating: "a", count: 64)
+        await store.startDevelopment(draft)
+        guard let id = store.selectedId, store.error == nil else { throw CoreError("Development startup failed") }
+        func waitForAnswer(_ count: Int) async throws {
+            for _ in 0..<100 {
+                await store.refresh()
+                if store.selected?.state == "waiting" && store.lines.filter({ $0.text == "42" }).count == count { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw CoreError("Missing test answer")
+        }
+        try await waitForAnswer(1)
+        try expect(store.isDevelopment && store.developmentActive && store.readyForChat, "Missing development scope")
+        store.draft = "Now invent a lake."
+        await store.send()
+        try await waitForAnswer(2)
+        try expect(store.drafts[0] == "UNRELATED_DRAFT" && store.drafts[id] == "", "Draft crossed chats")
+        store.openDevelopment(target)
+        try expect(store.developmentTarget?.fingerprint == fingerprint && store.developmentTarget?.objective == "",
+                   "Expected cached pin and a fresh composer")
+        let stale = store.developmentTarget!
+        store.reconnect()
+        await store.refresh()
+        store.openDevelopment(target)
+        try expect(store.developmentTarget?.fingerprint == "", "Pin crossed workspace reset")
+        await store.startDevelopment(stale)
+        try expect(store.error != nil && store.chats.count == 1, "Stale confirmation started another chat")
+        print("Development fixture passed")
+    }
+
     @MainActor static func main() async throws {
+        if CommandLine.arguments.contains("--development-fixture") {
+            try await developmentFixture()
+            return
+        }
         try reconnectAndFinal(); try invalidHistory(); try inertTextAndCancel(); try visibleAndBounded(); try draftsStayScoped()
         try await draftsStayScopedAcrossStores(); try await acknowledgementsPreserveEdits()
         try await pollBeforeAction()

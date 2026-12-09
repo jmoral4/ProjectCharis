@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+from .fixtures import DEVELOPMENT_FIXTURE
 from .certificates import context, fingerprint, issue
 from .errors import StoreError
 from .disclosure import Disclosures
@@ -45,7 +46,7 @@ class PairingSlots:
 class Peer:
     def __init__(self, device, reader, writer):
         self.device, self.reader, self.writer = device, reader, writer
-        self.send = Sender(writer)
+        self._sender = Sender(writer)
         self.revision = 0
         self.pending = self.pending_role = None
         self.future = None
@@ -53,9 +54,16 @@ class Peer:
         self.allow_chunks = False
         self.last_inventory = None
         self.runtime = None
+        self.host_decision = None
+        self.development = {}
         self.expected = None
         self.wake = None
         self.sent = self.prepared = False
+
+    async def send(self, value, *, guard=None):
+        # Bind the guard to the very object serialized under the sender lock.
+        # A caller's original payload may differ from the outgoing envelope.
+        await self._sender(value, guard=None if guard is None else lambda: guard(value))
 
 
 class Mesh:
@@ -139,20 +147,41 @@ class Mesh:
             self.db.execute("UPDATE devices SET state='approved' WHERE id=?", (device,))
         return {"device": device, "state": "approved"}
 
+    def _invalidate_device_work(self, device, reason, *, managed_only=False):
+        for request in self.db.execute("SELECT * FROM requests WHERE device=? AND status='in_flight'", (device,)).fetchall():
+            if (not managed_only or request["model"] == MODEL) and self.core._is_active(dict(request)):
+                self.core._pause(dict(request), reason, "invalidated")
+        for row in self.db.execute("SELECT * FROM queue_items WHERE device=? AND state='pending'", (device,)).fetchall():
+            if managed_only and row["model"] != MODEL:
+                continue
+            self.db.execute("UPDATE queue_items SET state='failed',reason=? WHERE id=?", (reason, row["id"],))
+            self.core.store.event(row["task_id"], "queue_failed", {"queue_id": row["id"], "reason": reason}, outcome="denied", reason=reason)
+            self.core.review_failed(row["task_id"])
+
+    def untrust_host(self, device):
+        self.allowed(device)
+        with self.core.store._transaction():
+            self._invalidate_device_work(device, "host_trust_removed", managed_only=True)
+        self.disclosures.forget_host(device)
+        peer = self.peers.get(device)
+        if peer:
+            peer.development.clear()
+        if peer and peer.pending and peer.runtime is not None:
+            try:
+                self.disconnect(peer, "host_trust_removed")
+            finally:
+                peer.writer.transport.abort()
+        return {"device": device, "trusted": False}
+
     def revoke(self, device):
         self.cancel_reconnect_until.pop(device, None)
         with self.core.store._transaction():
             if self.db.execute("SELECT 1 FROM devices WHERE id=?", (device,)).fetchone() is None:
                 raise StoreError("Unknown device")
             self.db.execute("UPDATE devices SET state='revoked' WHERE id=?", (device,))
-            for request in self.db.execute("SELECT * FROM requests WHERE device=? AND status='in_flight'", (device,)).fetchall():
-                if self.core._is_active(dict(request)):
-                    self.core._pause(dict(request), "device_revoked", "invalidated")
-            for row in self.db.execute("SELECT * FROM queue_items WHERE device=? AND state='pending'", (device,)).fetchall():
-                self.db.execute("UPDATE queue_items SET state='failed',reason='device_revoked' WHERE id=?", (row["id"],))
-                self.core.store.event(row["task_id"], "queue_failed", {"queue_id": row["id"], "reason": "device_revoked"}, outcome="denied", reason="device_revoked")
-                self.core.review_failed(row["task_id"])
+            self._invalidate_device_work(device, "device_revoked")
         peer = self.peers.get(device)
+        self.disclosures.forget_host(device)
         for kind in ("inventory", "ping"):
             self.reports.pop((device, kind), None)
         entry = self.service.registry.entries.get("relay:" + device)
@@ -204,6 +233,8 @@ class Mesh:
         if self.peers.get(peer.device) is not peer:
             return
         self.peers.pop(peer.device)
+        peer.development.clear()
+        self.disclosures.private.pop(peer.device, None)
         entry = self.service.registry.entries.get("relay:" + peer.device)
         if entry:
             entry.update(ready=False, loaded=None, roles=[], reason=reason)
@@ -262,6 +293,11 @@ class Mesh:
                 if kind == "inventory":
                     if value["revision"] <= peer.revision:
                         raise ProtocolError("Stale inventory revision")
+                    if peer.runtime != value.get("runtime") or "answer" not in value["roles"]:
+                        peer.development.clear()
+                    trust = self.disclosures.hosts.get(device)
+                    if trust and trust.runtime != value.get("runtime"):
+                        self.disclosures.forget_host(device)
                     if peer.pending and (peer.runtime != value.get("runtime") or not value["ready"]
                                          or value["model"] != row["model"]
                                          or peer.pending_role not in value["roles"]):
@@ -339,24 +375,29 @@ class Mesh:
             live = self.core._request(request["id"])
             session = self.db.execute("""SELECT s.* FROM sessions s JOIN tasks t ON t.session_id=s.id
                                          WHERE t.id=?""", (request["task_id"],)).fetchone()
+            if session and session["fixture_id"] == DEVELOPMENT_FIXTURE:
+                self.disclosures.check_development(peer, request, role)
             if (self.peers.get(peer.device) is not peer or peer.runtime != runtime
                     or peer.pending != request["id"] or future.done()
                     or time.monotonic() - peer.last_inventory > STALE_SECONDS
                     or not entry or not entry["ready"] or entry["model"] != request["model"]
                     or role not in entry["roles"] or request["provider"] != "relay:" + peer.device
-                    or not session or session["mode"] != "synthetic"
+                    or not session or session["mode"] not in ("regular", "synthetic")
+                    or (session["mode"] == "regular" and (not managed or role != "answer"))
                     or any(session[k] != request[k] for k in ("provider", "model", "device"))
                     or self.core.clock() >= request["deadline"] or not self.core._is_active(live)):
                 raise ProviderError("Relay placement changed before send")
 
-        def authorize():
+        def authorize(outgoing):
             current()
+            if outgoing != message(kind, **fields, payload=payload.decode(), timeout=timeout):
+                raise ProviderError("Relay delivery changed before send")
             if managed:
-                self.disclosures.consume(peer, request, role, payload)
+                self.disclosures.consume(peer, request, role, outgoing["payload"].encode())
                 # Committing the one-use grant can block on storage. Never
                 # restore a spent grant if its lifetime ended during commit.
                 current()
-                self.disclosures.check(peer, request, role)
+                self.disclosures.verify_scope(peer, request, item)
             peer.sent = True
 
         peer.pending, peer.pending_role, peer.acked = request["id"], role, False
@@ -366,13 +407,17 @@ class Mesh:
             current()
             fields = dict(request_id=request["id"], model=request["model"])
             if managed:
-                _, peer.wake = self.disclosures.begin(peer, request, role, payload)
+                item, peer.wake = self.disclosures.begin(peer, request, role, payload)
+                if item.get("development"):
+                    self.disclosures.approve(request["id"], item["scope"], development=True)
                 await peer.wake.wait()
                 current()
                 fields.update(role=role, runtime=runtime)
                 peer.wake = asyncio.Event()
-                def preparing():
+                def preparing(outgoing):
                     current()
+                    if outgoing != message("prepare", **fields):
+                        raise ProviderError("Relay preparation changed before send")
                     self.disclosures.check(peer, request, role)
                     peer.expected = message("bound", **fields)
                     peer.prepared = True
@@ -380,9 +425,9 @@ class Mesh:
                 await peer.wake.wait()
                 if peer.expected is not None:
                     raise ProviderError("Runtime verification failed")
-            await peer.send(message("bound_dispatch" if managed else "dispatch", **fields,
-                payload=payload.decode(), timeout=max(1, min(90, math.ceil(request["deadline"] - self.core.clock())))),
-                guard=authorize)
+            kind = "bound_dispatch" if managed else "dispatch"
+            timeout = max(1, min(90, math.ceil(request["deadline"] - self.core.clock())))
+            await peer.send(message(kind, **fields, payload=payload.decode(), timeout=timeout), guard=authorize)
             return await future
         finally:
             peer.expected = peer.wake = None

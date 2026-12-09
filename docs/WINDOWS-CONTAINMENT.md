@@ -1,6 +1,9 @@
 # Windows CPU containment experiment
 
-[Recorded diagnostic](evidence/2026-12-08-windows-containment.json) · 8 December 2026
+[Current diagnostic](evidence/2026-12-08-containment/windows-bound.json) · 8 December 2026
+
+Read [packaged evidence binding](WINDOWS-RELAY-EVIDENCE.md) before pairing.
+Older pins are incompatible with the packaged runtime.
 
 **Synthetic only.** The default Windows Relay uses the separately managed
 loopback provider. No private dispatch path consumes this report.
@@ -93,16 +96,28 @@ prompt and set `GGUF` as above. Use a fresh report path.
 
 ```bat
 scripts\build-windows-worker.cmd
+python scripts\build-relay.py
 python -m unittest tests.test_windows_contained_provider tests.test_windows_containment
 python scripts\validate-windows-containment.py --adapter --model "%GGUF%" --report relay\dist\containment\adapter.json
-python scripts\build-relay.py
 ```
 
-The validator exercises only the production pipe, cancellation and host death.
-It prints a **synthetic-only** pairing fingerprint if all three checks pass,
-but exits `2` because the former denial probes are **unverified**. Exit `1`
-or a setup/cleanup error is not a successful lifecycle run. There is no
-production diagnostic, unconfined control, CLI inference or socket mode.
+Without a peer, the validator runs three lifecycle checks and returns 2
+because the ten denial checks are unverified. To run all thirteen, arrange a
+temporary TCP listener on another authorized LAN host. It should accept and
+close connections without exchanging data. Set `PEER` to its private IPv4
+address and port, separated by a colon. Build the diagnostic separately in
+the trusted build directory. The unconfined control runs that binary as you.
+
+```bat
+cl /nologo /std:c++17 /W4 /WX /O2 /MT /EHsc tests\fixtures\windows_denial_engine.cpp /Fo:relay\dist\containment\denial.obj /Fe:relay\dist\containment\denial.exe /link /DEPENDENTLOADFLAG:0x800
+python scripts\validate-windows-containment.py --adapter --model "%GGUF%" --peer "%PEER%" --report relay\dist\containment\denials.json
+```
+
+Exit 0 requires all checks to pass. A failed check returns 1 and inconclusive
+evidence returns 2. Treat setup or cleanup errors as failed runs. Never reuse
+a report path. The diagnostic is excluded from the packaged Relay, and the
+production engine and launcher accept no diagnostic switch.
+
 Use a fresh owner-only state directory, trusted matching Core and a private
 invitation via stdin as in [Windows pairing](WINDOWS-RELAY.md). Supply
 the verified Core IP, endpoint and paths locally. In PowerShell, for example,
@@ -112,8 +127,9 @@ Get-Content -Raw -LiteralPath $invitePath | python scripts/windows-relay.py --st
 python scripts/windows-relay.py --state-dir $state serve --runtime relay/dist/containment --gguf $gguf
 ```
 
-Independently compare fingerprints, approve at Core, and use bundled synthetic
-tasks only. Follow the [Core pin and disclosure steps](REMOTE-DISCLOSURE.md) for each attempt. Stop with Ctrl+C. Supervisors may use `--stop-on-eof` and close the
+Independently compare fingerprints and approve the device at Core. Use
+[Development chat](INTERACTIVE-MVP.md) for non-sensitive interactive testing.
+For bundled qualification tasks, follow the [Core pin and disclosure steps](REMOTE-DISCLOSURE.md) for each attempt. Stop with Ctrl+C. Supervisors may use `--stop-on-eof` and close the
 dedicated stdin pipe for graceful teardown. Revoke at Core and disconnect
 locally when retiring the pairing. An ungraceful Relay exit can leave a
 disposable profile and staged model copy. The native launcher loses its
@@ -125,8 +141,9 @@ read/execute-only. Each request gets a new capability-free AppContainer SID
 with read/execute access; its grant is removed and profile deleted on exit.
 The paired digest covers the staged files, policy, adapter and ACL helper
 source, OS build and revision, and a hash of the six selected
-environment values. It excludes system DLL bytes, the surrounding Python
-interpreter and Core. Inventory checks metadata. Relay holds all staged
+environment values. It also covers the Relay archive, Python executable
+and Python DLL. It excludes system DLL bytes, the Python standard library
+and Core. Inventory checks metadata. Relay holds all staged
 files open without write/delete sharing for the managed session, including
 the wait between verification and delivery. It rehashes them before returning
 the protocol 5 receipt and again before launch. The launcher uses the same
@@ -181,6 +198,45 @@ reconnection, reviewer isolation and revocation.
 python scripts/smoke-windows-relay.py --contained $endpoint --model mistral-nemo:contained-cpu --gguf $gguf
 ```
 
+### Windows denial results on 8 December 2026
+
+The [second diagnostic run](evidence/2026-12-08-containment/windows-denials.json)
+passed all ten denial checks and three lifecycle checks. The production
+launcher started a [test engine](../tests/fixtures/windows_denial_engine.cpp)
+in a separate staging directory. Its hash replaces only the engine entry
+for this attempt. The inference run used the production engine. Both used
+the same worker, DLL files, policy and Mistral Nemo weights. The report
+omits the environment hash and includes the separately built Relay hash.
+
+The unconfined engine opened both host fixtures and the synthetic credential,
+obtained write handles to the policy and model before sealing, spawned a
+no-op child and observed the environment marker and both sentinel handles.
+The confined diagnostic saw none of those resources or rights. The Mac
+listener accepted two controls per run, with no extra connection. The worker
+returned WSAEACCES. A loopback timeout counted only because the same live
+listener accepted both controls and no intermediate connection.
+
+The diagnostic does not load llama.cpp or exercise every network route,
+credential store or inherited object. The database is a disposable canary.
+The launcher tests cannot establish host integrity. Core also requires
+[owner trust](RELAY-HOST-TRUST.md), a role pin and a one-use disclosure.
+Private sessions remain disabled pending independent reviews and evidence
+binding at Core.
+
+On Core and Relay revision `c7f9e30` with these diagnostic changes, the
+Windows x64 MSVC suite ran 306 tests, with 241 passes and 65 skips including
+Mac, POSIX and elevated ownership coverage. All 14 packaged Python modules
+matched the checkout. The disposable TLS loopback run rejected a wrong
+certificate and a wrong runtime pin, checked the host decision in the
+disclosure scope, matched the streamed answer and rejected repeat approval.
+Cancellation, reconnect, a scoped reviewer with no provisional output and
+revocation passed. Only the network controls used the Mac LAN listener.
+No private material or GPU workload was exercised.
+After the test and documentation follow-up at `a7e9099`, the disclosure,
+Windows containment and adapter suites ran 55 tests with 54 passes and
+one skip. Cleanup checks found no diagnostic credential, disposable
+profile, staged run directory, worker or engine remaining.
+
 ### Protocol 5 results on 8 December 2026
 
 At `eafb979`, Windows build 10.0.26300.10075, Python 3.12.11 and an
@@ -188,7 +244,7 @@ AMD Ryzen 9 7900X ran the [native lifecycle checks](evidence/2026-12-08-containm
 with the b13077 AVX2 DLL and Mistral Nemo. The worker returned `42` with
 matching stream and end-of-generation. After the first generated digit,
 cancellation stopped the engine in 1.172 seconds and killing the launcher
-stopped it in 0.843 seconds. Ten denial controls remain unverified. The
+stopped it in 0.843 seconds. That run left ten denial controls unverified. The
 report omits the environment hash and cannot authorize a deployment.
 
 The packaged Windows loopback run rejected an incorrect certificate and a
@@ -240,3 +296,17 @@ the current role advertisement and both rejected structured-main placements
 before running a scripted parent with the remote reviewer. The runner sends
 bundled input only and revokes the selected device. The protocol 3 evidence
 above does not verify these protocol 5 checks on hardware.
+
+## Windows isolation work notes
+
+SEC-002, SEC-003, SEC-006, RES-003. Keep the Relay and engine interfaces unchanged.
+Use the production launcher with a separately identified diagnostic engine,
+a disposable protected directory, synthetic database and credential, and the
+same model, policy, ACLs, locks and per-request profile. Compare successful
+unconfined controls against confined access, including sentinel handles and
+environment, child creation and TCP. Require an operator-selected LAN peer.
+Bound child lifetime, keep control stdin open, reject malformed or incomplete
+observations, clean up on failure and retain synthetic-only admission.
+Test missing controls, unexpected successes, timeouts, cleanup and the real
+Windows lifecycle. Host trust and one-use authorization remain separate Core
+checks under SEC-001. Independent combined reviews remain outstanding.

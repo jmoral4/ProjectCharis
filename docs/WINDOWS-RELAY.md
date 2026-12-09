@@ -60,6 +60,11 @@ bytes without importing or executing them. A digest alone does not establish
 trust or prove connectivity.
 For a separately transferred trusted package, pass `--agent PATH` before
 each action and compare its hash with the Mac's before executing it.
+The current Windows wrapper also requires the entire archive to match
+the deterministic build from its trusted checkout before join, status,
+serve or disconnect. Use matching source bytes, including line endings.
+Keep a matching trusted checkout and package available for disconnect
+when upgrading. See [packaged evidence binding](WINDOWS-RELAY-EVIDENCE.md).
 
 Have the Mac owner enable the Relay listener on the intended private interface
 and issue a fresh invitation. Transfer it privately outside the repository.
@@ -105,7 +110,7 @@ free after unload), Python 3.12.11, SQLite 3.49.1, Git for Windows OpenSSL
 3.5.9 and Ollama 0.24.0 on 127.0.0.1 port 11435. Relay modules from
 `0ba0238`, final tested archive SHA-256
 `700397bfab9d4f07bab0802844118853ddf058b09e9afdc33c915ad7f2e2acaf`.
-Rebuilds can differ due to archive timestamps.
+The historical builder included variable archive timestamps.
 
 All 12 focused tests passed. Windows enforced exclusive locking, rejected
 hardlinks and rejected an extra Everyone read grant on a disposable probe.
