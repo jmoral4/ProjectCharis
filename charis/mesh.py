@@ -45,7 +45,7 @@ class PairingSlots:
 class Peer:
     def __init__(self, device, reader, writer):
         self.device, self.reader, self.writer = device, reader, writer
-        self.send = Sender(writer)
+        self._sender = Sender(writer)
         self.revision = 0
         self.pending = self.pending_role = None
         self.future = None
@@ -57,6 +57,11 @@ class Peer:
         self.expected = None
         self.wake = None
         self.sent = self.prepared = False
+
+    async def send(self, value, *, guard=None):
+        # Bind the guard to the very object serialized under the sender lock.
+        # A caller's original payload may differ from the outgoing envelope.
+        await self._sender(value, guard=None if guard is None else lambda: guard(value))
 
 
 class Mesh:
@@ -374,10 +379,12 @@ class Mesh:
                     or self.core.clock() >= request["deadline"] or not self.core._is_active(live)):
                 raise ProviderError("Relay placement changed before send")
 
-        def authorize():
+        def authorize(outgoing):
             current()
+            if outgoing != message(kind, **fields, payload=payload.decode(), timeout=timeout):
+                raise ProviderError("Relay delivery changed before send")
             if managed:
-                self.disclosures.consume(peer, request, role, payload)
+                self.disclosures.consume(peer, request, role, outgoing["payload"].encode())
                 # Committing the one-use grant can block on storage. Never
                 # restore a spent grant if its lifetime ended during commit.
                 current()
@@ -396,8 +403,10 @@ class Mesh:
                 current()
                 fields.update(role=role, runtime=runtime)
                 peer.wake = asyncio.Event()
-                def preparing():
+                def preparing(outgoing):
                     current()
+                    if outgoing != message("prepare", **fields):
+                        raise ProviderError("Relay preparation changed before send")
                     self.disclosures.check(peer, request, role)
                     peer.expected = message("bound", **fields)
                     peer.prepared = True
@@ -405,9 +414,9 @@ class Mesh:
                 await peer.wake.wait()
                 if peer.expected is not None:
                     raise ProviderError("Runtime verification failed")
-            await peer.send(message("bound_dispatch" if managed else "dispatch", **fields,
-                payload=payload.decode(), timeout=max(1, min(90, math.ceil(request["deadline"] - self.core.clock())))),
-                guard=authorize)
+            kind = "bound_dispatch" if managed else "dispatch"
+            timeout = max(1, min(90, math.ceil(request["deadline"] - self.core.clock())))
+            await peer.send(message(kind, **fields, payload=payload.decode(), timeout=timeout), guard=authorize)
             return await future
         finally:
             peer.expected = peer.wake = None

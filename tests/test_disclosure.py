@@ -362,15 +362,18 @@ class DisclosureTests(unittest.IsolatedAsyncioTestCase):
     async def test_changed_bound_dispatch_closes_tls_without_ack_or_inference(self):
         from charis.wire import ProtocolError
         task, rid, item = await self.start()
-        peer = self.service.mesh.peers[self.device]
-        send = peer.send
+        # Model a faulty authenticated sender at the receiving boundary.
+        # Core now rejects substitutions upstream of its own TLS write.
+        from charis import relay
+        read = relay.read
 
-        async def substitute(value, **options):
+        async def substitute(*args, **options):
+            value = await read(*args, **options)
             if value["kind"] == "bound_dispatch":
-                value = dict(value, runtime="b" * 64)
-            await send(value, **options)
+                return dict(value, runtime="b" * 64)
+            return value
 
-        peer.send = substitute
+        self.enterContext(patch.object(relay, "read", substitute))
         with patch.object(self.relay, "send", wraps=self.relay.send) as outgoing:
             self.grants.approve(rid, item["scope"])
             await test_mesh.until(lambda: self.tasks[0].done() and rid not in self.service.jobs)

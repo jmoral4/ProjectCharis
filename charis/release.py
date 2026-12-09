@@ -28,6 +28,8 @@ APPROVED: tuple[Release, ...] = ()
 
 def require_release(runtime, report):
     now = time.time()
+    if type(APPROVED) is not tuple or any(type(item) is not Release for item in APPROVED):
+        raise StoreError("Invalid private Relay release registry")
     matches = [item for item in APPROVED if item.runtime == runtime]
     if sys.platform == "darwin" and len(matches) == 1:
         item = matches[0]
